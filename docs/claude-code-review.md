@@ -274,12 +274,15 @@ jobs:
     #   extra_focus: "check backward compatibility of the API changes"
 ```
 
+Keep `cancel-in-progress: true` on the pull request's concurrency group. The check accepts a review from `claude[bot]` on any commit, submitted since the run started; the group cancels an older run before a newer run's review could certify it.
+
 ## Configuration
 
 - **Reusable workflow**: `reusable-claude-code-review.yml`
 - **Project rules**: `CLAUDE.md` in the calling repository
 - **Secret required**: `CLAUDE_CODE_OAUTH_TOKEN`
 - **Timeout**: 30 minutes per review
+- **Check result**: a run is green only if `claude[bot]` submitted a review with a body (a review summary) since the run started, on any commit of the pull request; reviews are read once more after 10 seconds where the first read finds none or fails. A run without one is red, including a run that posted only inline comments, and its progress comment is prefixed with a banner saying so, the original text collapsed below it. The one exception: a run where the action ran no review at all (an empty `conclusion`, most often its workflow validation skip) stays green with a `No Claude review` warning
 - **Max turns**: 62 (measured maximum, see the workflow comment). A run the SDK stops at the limit (`error_max_turns`) stays red. A run that finishes successfully but whose `num_turns` exceeds the limit stays green with a warning, provided it posted a review. Any other failed run stays red
-- **Progress tracking**: `track_progress: true` — shows visual "In progress" → "Completed" status
+- **Progress tracking**: `track_progress: true` — shows visual "In progress" → "Completed" status, or is marked as having posted no review summary
 - **Extra focus**: Optional `extra_focus` input to direct the review toward specific concerns

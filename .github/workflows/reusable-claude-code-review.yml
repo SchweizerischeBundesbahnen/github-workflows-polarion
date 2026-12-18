@@ -475,7 +475,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ github.run_id }}
           STARTED_AT: ${{ steps.classify-threads.outputs.started_at }}
           OUTCOME: ${{ steps.claude-review.outcome }}
@@ -509,39 +508,99 @@ jobs:
           fi
           echo "=== Result ==="
           jq '{subtype, is_error, num_turns}' <<<"$result"
-          [[ "$OUTCOME" == success ]] && exit 0
-          # The action logs only a count of denials (run-claude-sdk.ts:150). Printed
-          # for a failed run only, since the log of a public repository is public.
-          echo "=== Permission denials ==="
-          jq -r '.permission_denials // [] | .[]
-            | "\(.tool_name): \(.tool_input | tostring | .[0:300])"' <<<"$result"
-          # Only a successful, non-error result is forgivable, and only when this
-          # run posted a review body for the head commit. A tracking comment
-          # (track_progress) is an issue comment and never matches.
-          if jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
-            posted=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
-              | jq -s --arg sha "$HEAD_SHA" --arg since "$STARTED_AT" 'add
-                  | map(select(.user.login == "claude[bot]" and .commit_id == $sha
-                               and (.body // "") != "" and .submitted_at >= $since))
-                  | length') \
-              || { echo "::error::could not read the pull request's reviews"; exit 1; }
-            if (( posted > 0 )); then
-              echo "::warning::claude-code-action failed after this run posted a review (num_turns=$(jq .num_turns <<<"$result")); treated as complete"
-              # The action has already headed this run's tracking comment "Claude
-              # encountered an error" (run.ts finally block); say it finished instead.
-              comment_id=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
-                | jq -s --arg run "/actions/runs/$RUN_ID" 'add
-                    | map(select(.user.login == "claude[bot]" and (.body | contains($run))))
-                    | last | .id // empty') || comment_id=''
-              if [[ -n "$comment_id" ]]; then
-                gh api "repos/$REPO/issues/comments/$comment_id" --jq .body \
-                  | sed '1s/^\*\*Claude encountered an error/**Claude finished over the turn limit/' \
-                  | jq -Rs '{body: .}' \
-                  | gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" --input - >/dev/null \
-                  || echo "::warning::could not update the tracking comment"
-              fi
-              exit 0
+          if [[ "$OUTCOME" != success ]]; then
+            # The action logs only a count of denials (run-claude-sdk.ts:150). Printed
+            # for a failed run only, since the log of a public repository is public.
+            echo "=== Permission denials ==="
+            jq -r '.permission_denials // [] | .[]
+              | "\(.tool_name): \(.tool_input | tostring | .[0:300])"' <<<"$result"
+            # Only a successful, non-error result is forgivable, and only when this
+            # run posted a review (below). Any other failed run is red without a read.
+            if ! jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
+              echo "::error::claude-code-action failed without a completed review from this run"
+              exit 1
             fi
+          fi
+          # Counts claude[bot] reviews with a body submitted since this run started,
+          # on a successful run as on a forgivable failed one. A tracking comment
+          # (track_progress) is an issue comment and never matches; an empty-bodied
+          # review is only the container for inline comments and carries no verdict.
+          # Not tied to the head commit: gh pr review names the head when it posts,
+          # and a push that starts no run of its own (paths-ignore) moves it. A later
+          # run's review enters the window only if that run finished before this
+          # step, which the caller's cancel-in-progress concurrency group prevents.
+          count_posted() {
+            gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
+              | jq -s --arg since "$STARTED_AT" 'add
+                  | map(select(.user.login == "claude[bot]"
+                               and (.body // "") != "" and .submitted_at >= $since))
+                  | length'
+          }
+          # Where the first read fails or finds none, read once more after a pause,
+          # against list lag and transient errors; the second read decides. In 189
+          # measured green runs the newest review preceded this step by 4 to 17 s.
+          posted=$(count_posted) || posted=''
+          if [[ -z "$posted" || "$posted" == 0 ]]; then
+            sleep 10
+            posted=$(count_posted) \
+              || { echo "::error::could not read the pull request's reviews"; exit 1; }
+          fi
+          echo "=== Reviews with a body posted since this run started: $posted ==="
+          # One line, free of the strings the minimise step matches, so that it
+          # neither causes nor prevents the comment's minimising next round.
+          no_review_banner='**This run posted no review summary.** Its check failed; the progress text below was written before that check and may say otherwise.'
+          # Rewrites this run's tracking comment as $1 names. Warns on every failure
+          # and returns 0: it never decides the check.
+          edit_tracking_comment() {
+            local comment_id body new
+            comment_id=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+              | jq -s --arg run "/actions/runs/$RUN_ID" 'add
+                  | map(select(.user.login == "claude[bot]" and (.body | contains($run))))
+                  | last | .id // empty') || comment_id=''
+            if [[ -z "$comment_id" ]]; then
+              echo "::warning::found no tracking comment of this run to update"
+              return 0
+            fi
+            body=$(gh api "repos/$REPO/issues/comments/$comment_id" --jq '.body // empty') || body=''
+            if [[ -z "$body" ]]; then
+              echo "::warning::could not read the tracking comment; left unchanged"
+              return 0
+            fi
+            case "$1" in
+              turn-limit)
+                # The action has already headed the comment "Claude encountered an
+                # error" (run.ts finally block); say it finished instead.
+                new=$(sed '1s/^\*\*Claude encountered an error/**Claude finished over the turn limit/' \
+                  <<<"$body") || new='' ;;
+              no-review)
+                # A re-run attempt finds the banner of an earlier attempt.
+                if [[ "$body" == "$no_review_banner"* ]]; then
+                  echo "The tracking comment already carries the no-review banner"
+                  return 0
+                fi
+                new=$(printf '%s\n\n<details><summary>%s</summary>\n\n%s\n\n</details>\n' \
+                  "$no_review_banner" "Progress comment as the action left it" "$body") || new='' ;;
+              *) new='' ;;
+            esac
+            if [[ -z "$new" ]]; then
+              echo "::warning::could not rewrite the tracking comment; left unchanged"
+              return 0
+            fi
+            jq -n --arg body "$new" '{body: $body}' \
+              | gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" --input - >/dev/null \
+              || echo "::warning::could not update the tracking comment; it may still claim a review"
+            return 0
+          }
+          if [[ "$OUTCOME" == success ]]; then
+            if (( posted > 0 )); then exit 0; fi
+            echo "::error::claude-code-action succeeded without this run posting a review summary"
+            edit_tracking_comment no-review || true
+            exit 1
+          fi
+          if (( posted > 0 )); then
+            echo "::warning::claude-code-action failed after this run posted a review (num_turns=$(jq .num_turns <<<"$result")); treated as complete"
+            edit_tracking_comment turn-limit || true
+            exit 0
           fi
           echo "::error::claude-code-action failed without a completed review from this run"
           exit 1
