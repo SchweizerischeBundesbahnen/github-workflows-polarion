@@ -516,13 +516,14 @@ jobs:
             # public repository is public.
             # Only object entries of a list are printed, and a failure is reported
             # rather than ending the step, so that a malformed permission_denials
-            # cannot skip the reason and the error below. Line breaks in a denial are
-            # replaced, so that its tool name or tool input cannot carry text onto a
-            # line of its own, where the runner could read it as a workflow command.
+            # cannot skip the reason and the error below. Each denial is printed
+            # indented and with its line breaks replaced, so that no line of it starts
+            # with text the runner reads as a workflow command, whatever its tool name
+            # or tool input holds.
             echo "=== Permission denials ==="
             jq -r '.permission_denials // [] | if type == "array" then .[] else empty end
               | select(type == "object")
-              | "\(.tool_name): \(.tool_input | tostring | .[0:300])"
+              | "  \(.tool_name): \(.tool_input | tostring | .[0:300])"
               | gsub("[\r\n]"; " ")' <<<"$result" \
               || echo "The permission denials could not be printed"
             # Only a successful, non-error result is forgivable, and only when this
