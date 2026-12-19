@@ -1,0 +1,47 @@
+---
+name: Claude review scripts
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/scripts/**
+      - .github/workflows/reusable-claude-code-review.yml
+      - .github/workflows/claude-review-scripts.yml
+  pull_request:
+    paths:
+      - .github/scripts/**
+      - .github/workflows/reusable-claude-code-review.yml
+      - .github/workflows/claude-review-scripts.yml
+permissions: {}
+jobs:
+  claude-review-scripts:
+    name: Test and lint the Claude review scripts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # shellcheck comes with the ubuntu-latest runner image. The moved classify
+      # script lost the linting actionlint gave it inline, so it is linted here
+      # and by the pre-commit hook.
+      - name: shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          shellcheck .github/scripts/*.sh .github/scripts/tests/*.sh
+      # Each test builds what it needs under mktemp -d and puts a stub gh first
+      # on PATH, so no step here holds a token. Every test runs even after one
+      # fails, and the step fails if any failed.
+      - name: Tests
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for t in .github/scripts/tests/test_*.sh; do
+            echo "=== $t ==="
+            bash "$t" || failed=1
+          done
+          exit "$failed"

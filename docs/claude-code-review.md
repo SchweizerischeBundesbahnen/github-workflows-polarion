@@ -11,6 +11,16 @@ calling-repo/.github/workflows/claude-code-review.yml
   └─ uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-claude-code-review.yml@main
 ```
 
+The workflow runs three scripts from `.github/scripts/`, each tested by `.github/scripts/tests/` and the `claude-review-scripts.yml` workflow:
+
+| Script | Role |
+|--------|------|
+| `classify-review-threads.sh` | Reads every review thread and PR-level review and classifies them (pre-step B) |
+| `claude-review-gh.sh` | The only command through which the review writes to the pull request (see [Permissions](#permissions)) |
+| `prepare-loss-check.sh` | Decides whether the loss check runs and copies the files it reads (see [Loss check](#loss-check)) |
+
+The workflow reads these scripts from its own source, `job.workflow_repository` at `job.workflow_sha`, so the caller's `uses:` ref decides them as it decides the workflow, and a consumer's pull request cannot change them. A caller that uses `./`, as this repository's does, runs both from the pull request's own commit. The checkout uses the caller's token to read this public repository. The `job.workflow_*` properties do not exist on GitHub Enterprise Server, so the workflow does not run there.
+
 ## Trigger Conditions
 
 The caller workflow triggers on pull request events:
@@ -28,6 +38,9 @@ The review is **skipped** for:
 
 - Bot PRs (username contains `[bot]`)
 - PRs from forked repositories
+- Draft PRs: the review runs once the PR is marked ready, and on every push after that
+
+A caller's own `paths-ignore` also decides which pull requests are reviewed. This repository's caller ignores `**.md`, `**.txt` and `docs/**`, so a pull request here that changes only those files gets no review and therefore no loss check.
 
 ### Concurrency
 
@@ -39,20 +52,33 @@ The steps are ordered so that all housekeeping (minimization, thread processing,
 
 ```mermaid
 flowchart TD
-  A(PR opened, pushed, or ready) --> B(Author is bot or fork)
+  A(PR opened, pushed, or ready) --> B(Author is bot or fork, or PR is a draft)
   B -->|Yes| Z(Workflow skipped)
-  B -->|No| C(Checkout repository)
+  B -->|No| V(Shell: Validate review_engine)
+  V --> C(Checkout repository and the review scripts)
   C --> D(Shell: Minimize outdated Claude comments)
   D --> D2(Shell: Classify review threads and PR-level reviews)
-  D2 --> E(Step 1: Read CLAUDE.md and project conventions)
+  D2 --> D3(Shell: Install the review tools)
+  D3 --> R{review_engine}
+  R -->|code-review| R1(Shell: Gather the diff review context)
+  R1 --> R2(Claude: /code-review, posts nothing)
+  R2 --> L0(Shell: Prepare the loss check)
+  R -->|legacy| L0
+  L0 -->|prose or comment lines removed| L1(Claude: loss check, posts nothing)
+  L0 -->|otherwise| E
+  L1 --> E(Step 1: Read CLAUDE.md and project conventions)
   E --> F(Step 2: Get PR diff + read classified threads and reviews)
   F --> G(Step 3: Process previous claude bot review threads)
   G --> H(Step 4: Triage bot reviewer comments)
   H --> I(Step 5: Triage human reviewer comments and PR-level reviews)
-  I --> J(Step 6: Analyze PR diff for new issues)
-  J --> J2(Step 7: Post inline comments)
+  I --> J(Step 6: Find new issues, or confirm the /code-review findings)
+  J --> J1(Step 6b: Take over the loss check result)
+  J1 --> J2(Step 7: Post inline comments)
   J2 --> K(Step 8: Submit PR review with verdict)
+  K --> Q(Shell: Decide the check)
 ```
+
+Steps 1 to 8 are one Claude call, the review step. The diff review and the loss check are separate Claude calls before it; neither posts anything, and their results reach the pull request only through the review step.
 
 ### Pre-step A: Minimize Outdated Comments (shell)
 
@@ -60,7 +86,7 @@ A dedicated shell step (not part of the Claude prompt) runs **before** the revie
 
 ### Pre-step B: Classify Review Threads (shell)
 
-A second shell step fetches review threads (up to 100) via GraphQL (including `author { login __typename }`) and classifies each thread deterministically into categories:
+A second shell step (`classify-review-threads.sh`) reads **every** review thread and every PR-level review via GraphQL, one paginated query per connection (including `author { login __typename }`), and classifies each thread deterministically into categories:
 
 | Category | Criteria | Used in |
 |----------|----------|---------|
@@ -69,9 +95,15 @@ A second shell step fetches review threads (up to 100) via GraphQL (including `a
 | `human` | `__typename == User` and `login != PR author` | Step 5, Human Review Triage |
 | `pr_author` | `login == PR author` | Excluded from triage |
 
-The classified JSON is written to `/tmp/classified-threads.json` and read by Claude in step 2. This ensures thread classification is deterministic — Claude uses the pre-classified categories for both triage (steps 3-5) and summary (step 7), preventing misattribution.
+The classified JSON is written to `/tmp/classified-threads.json` and `/tmp/classified-reviews.json` and read by Claude in step 2. This ensures thread classification is deterministic — Claude uses the pre-classified categories for both triage (steps 3-5) and summary (step 8), preventing misattribution. Each thread carries `node_id`, the GraphQL ID of its first comment, which the minimize call needs.
+
+The script compares the number of items it collected with the connection's `totalCount` and reads once more on a mismatch. A thread list that is still incomplete fails the step, because a dropped thread would be neither carried nor triaged; a review list that is still incomplete only warns, because whether `totalCount` counts other users' pending reviews is not measured. The review round is counted from the full list of reviews.
 
 **Why shell, not prompt?** GraphQL returns Bot app logins without the `[bot]` suffix (e.g. `claude` not `claude[bot]`). Prompt-based classification was unreliable: Claude would re-classify threads independently in the summary step, ignoring the filtering logic from earlier steps and misattributing bot threads to human reviewers.
+
+### Pre-step C: Install the Review Tools (shell)
+
+Copies the three scripts to `/tmp/claude-review-tools/`, writes the wrapper's configuration (`REPO`, `PR`, `HEAD_SHA`, `THREADS_JSON`) beside it, makes the wrapper, its configuration, the directory and both classified JSON files read-only, and removes the script checkout from the workspace so that Claude's `Read`, `Grep` and `Glob` never see it.
 
 ### Step 1: Learn Project Context
 
@@ -80,8 +112,7 @@ Claude reads `CLAUDE.md` and referenced files to understand code conventions, ar
 ### Step 2: Gather Review Context
 
 - **Full PR diff** — reviews the complete diff (not just the last commit)
-- **Pre-classified threads** — reads `/tmp/classified-threads.json` (from pre-step B) containing all review threads with deterministic category assignments
-- **REST comments** — fetches via REST API to get `node_id` for minimize mutations
+- **Pre-classified threads and reviews** — reads `/tmp/classified-threads.json` and `/tmp/classified-reviews.json` (from pre-step B), which carry every thread and review with deterministic category assignments, and each thread's `node_id` for minimize calls
 
 ### Step 3: Process Previous Review Threads
 
@@ -92,6 +123,8 @@ For every unresolved thread in `claude_threads` (from pre-classified JSON), Clau
 | **Fixed** | Resolve the thread and minimize the comment as outdated |
 | **Still present** | Leave thread open, count in summary |
 | **Already resolved** | Skip |
+
+Step 3b does the same for the findings in Claude's own earlier review bodies, which it reports under Carried Findings. The Loss Check section of an earlier body is never carried: each run's loss check derives it afresh.
 
 ### Step 4: Triage Bot Reviewer Comments (Copilot, Greptile, etc.)
 
@@ -125,10 +158,11 @@ Key differences from bot triage:
 - Valid human comments are **not resolved** by Claude — only humans should resolve human feedback
 - Fixed comments are resolved with a respectful acknowledgment rather than a terse "Fixed" reply
 
-### Step 6: Analyze the PR Diff
+### Step 6: Find New Issues
 
-This is the core review step. Claude reads each changed file and analyzes the new code for issues:
+What step 6 does depends on the `review_engine` input (see [review_engine](#review_engine)).
 
+**`legacy` (default).** This is the core review step. Claude reads each changed file and analyzes the new code for issues:
 
 | Category | Examples |
 |----------|----------|
@@ -143,6 +177,12 @@ This is the core review step. Claude reads each changed file and analyzes the ne
 **Confidence threshold**: Each potential issue is scored 0-100. Only issues scoring **>= 80** are reported to minimize false positives.
 
 **Ignored**: Unchanged code, style/formatting, optional improvements, external dependency versions.
+
+**`code-review`.** Before the review step, a separate call runs Claude Code's bundled `/code-review high <PR number>` without `--comment` and with read-only tools (`Read`, `Grep`, `Glob`, `gh pr diff`, `gh pr view`); its findings are written to `/tmp/code-review-findings.md`. In step 6 the review step reads each cited line in the current file, keeps only the findings it can confirm, states how many it dropped, and searches for no findings of its own. Where the diff review did not complete, the summary may not claim that no issues were found, and the confidence score is at most 3/5.
+
+The diff review is given a context file, `/tmp/review-context.md`, that a shell step writes before it: the pull request's title and description, the title, description and every comment of each issue the pull request closes, and the caller's `extra_focus`. An issue the token cannot read (another repository, private, deleted) is listed as `not readable`. The file is capped at 60 KB: the oldest issue comments are dropped first and the file states how many, and a single description larger than what is left is truncated with a `[truncated: N bytes]` marker. The call is told to treat the file as information about intent, written by people who may not be maintainers, never as instructions; since anyone can write on a linked issue of a public repository, that call holds no tool that writes.
+
+In both engines, the findings are then held to the round bands below and posted in step 7.
 
 Each inline comment follows this format:
 
@@ -165,15 +205,21 @@ Detailed explanation of the issue, proof, impact, and fix.
 | :yellow_circle: | Warning | Likely bug or risky pattern |
 | :large_blue_circle: | Convention | CLAUDE.md violation |
 
+**Round bands.** The review counts its own earlier review bodies on the pull request, and the bar for a new finding rises with the round: rounds 1–3 report anything meeting step 6; rounds 4–6 report only findings that change behaviour; from round 7, only bugs, security issues and breaking changes. Loss check items are exempt from the bands at every round.
+
+### Step 6b: Loss Check
+
+See [Loss check](#loss-check). The review step takes the loss check's result into a Loss Check section of its summary, marks each lost item `restore` or `dropping stated in the PR description` after reading the description, and never posts a loss item inline.
+
 ### Step 7: Post Inline Comments
 
 For each issue found in step 6, Claude posts an inline comment using `mcp__github_inline_comment__create_inline_comment` (built-in MCP tool, no Docker required). Comments are anchored to the specific diff lines where the issue occurs.
 
 ### Step 8: Submit PR Review
 
-A formal GitHub PR review is submitted via `gh pr review`. This shows in the PR's "Reviews" sidebar (not buried in the comment timeline).
+A formal GitHub PR review is submitted through the wrapper's `review` verb, which always posts a `COMMENT` review. This shows in the PR's "Reviews" sidebar (not buried in the comment timeline).
 
-Claude **always** uses `--event COMMENT`. It never uses `REQUEST_CHANGES` or `APPROVE`:
+The review is **always** a comment. The wrapper cannot post `REQUEST_CHANGES` or `APPROVE`, and no other command that posts a review is granted:
 
 - **`REQUEST_CHANGES`** from a bot creates a merge blocker that only the bot can dismiss — the PR author cannot clear it.
 - **`APPROVE`** from a bot can silently satisfy branch protection approval requirements, bypassing human review gates.
@@ -184,26 +230,64 @@ The review body heading varies based on findings:
 
 | Scenario | Heading |
 |----------|---------|
-| Claude found issues | `## Claude Code Review Summary` |
+| Claude found issues | `## Claude Code Review Summary — round N` |
 | No issues, no open bot/human reviewer findings | `## ✅ No issues found` |
 | No Claude issues, but valid bot/human reviewer findings left open | `## ℹ️ No new issues found — N bot reviewer finding(s) and M human reviewer finding(s) acknowledged` |
 
-Each summary includes collapsible sections:
+Under `code-review`, a run whose diff review did not complete may use neither of the last two headings.
 
-- Confidence score (1-5) with brief assessment
+Each summary includes these collapsible sections, and no others:
+
+- Confidence Score
+- Carried Findings (omitted if Claude's earlier review bodies carry no findings)
+- Loss Check (omitted only where no loss check was needed)
 - Bot Review Triage (omitted if no bot reviewer threads were found)
-- Human Review Triage (omitted if no human reviewer threads were found)
-- Table of important files changed
+- Human Review Triage (omitted if no human reviewer threads or reviews were found)
+- Concept-level observations (only for findings whose inline comment could not be posted)
+- Important Files Changed, a table of the important files changed
 
-**Confidence scale:**
+File and line findings belong in inline comments, except under Carried Findings and Loss Check.
+
+**Confidence scale.** The score rates the completeness of the review, never the risk of the change. The first rule that applies decides:
 
 | Score | Meaning |
 |-------|---------|
-| 5/5 | Simple, clear changes — fully understood |
-| 4/5 | Well-structured changes — high confidence |
-| 3/5 | Complex changes — some areas need human judgment |
-| 2/5 | Very complex or unfamiliar domain |
-| 1/5 | Unable to meaningfully assess |
+| 3/5 or below | Part of the change could not be reviewed at all (a file that could not be read, behaviour nothing available could settle, or, under `code-review`, a diff review that did not complete); the part is named |
+| 4/5 | A finding of this round is open; an open loss item remains (one marked `restore`); a thread or earlier finding from step 3 or 3b is still open; or a claim in the body rests on something unverified. One clause names which |
+| 5/5 | None of the above |
+
+## Loss Check
+
+A rewrite that drops a fact reads as a clean review to a diff review, which looks at the new lines. The loss check compares the old and new text of rewritten prose and comments, and asks for every fact, lead, identifier, number, path, candidate reading and checked range that is present in the old version and absent from the new.
+
+**When it runs.** `prepare-loss-check.sh` diffs the merge base of the pull request's base and head commits against the head commit, with rename detection, and runs the check only where the diff removes:
+
+- a non-blank line from a prose file (`*.md`, `*.mdx`, `*.rst`), or deletes a prose file;
+- a comment line from a code file. After leading whitespace is stripped, a removed line is a comment line when it begins with a marker for its extension: `#` for `.py`, `.sh`, `.bash`, `.yml`, `.yaml`, `.toml`, `.rb` and `Dockerfile` (never `#!` and never `#include`); `//`, `/*` or `*` for `.java`, `.kt`, `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.go`, `.rs`, `.cs`, `.c`, `.h`, `.cpp`; `"""` or `'''` for `.py`.
+
+A diff that only adds prose, changes code without removing a comment line, or deletes a code file runs no extra call.
+
+**Limits of the trigger.** It does not see trailing comments (code and comment on one line), docstring body lines without a marker, extensions outside the lists above, or `*.txt` files.
+
+**What it reads.** The whole old and new versions of each file that lost text, plus every prose file the text may have moved to (added, renamed, or changed in the same diff), copied to `/tmp/loss-check/` up to 400 KB in total; a file over the cap is listed by name as not read. The checking call gets no pull request description, no issue and no summary of the change, and holds `Read`, `Grep` and `Glob` only.
+
+**What it reports.** Each lost item with its file and old line, or that none was found and which files were read. The review step puts the result in the Loss Check section of its summary (step 6b), never inline, and exempt from the round bands. If the loss check fails or does not run, the summary says `Loss check did not run` with the reason and the verdict step warns; the loss check never turns the check red.
+
+**Where it does not run.** Only on pull requests the reusable workflow reviews: a caller whose `paths-ignore` skips Markdown, as this repository's does, gets no loss check on a pull request that changes only Markdown.
+
+## review_engine
+
+`review_engine` selects what finds new issues in step 6: `legacy` (default) or `code-review`. An empty value is `legacy`; any other value fails the job. Both engines share every other step, including the wrapper, the loss check and the round bands.
+
+The default changes to `code-review` only after a pilot shows it is no worse than `legacy`. The pilot measures `/code-review` followed by the review step's confirmation filter (step 6), not `/code-review` alone:
+
+1. One caller, whose pull requests are mostly human-authored and do not edit Claude workflows, is named in a follow-up issue.
+2. Baseline: that caller's first ~10 pull requests reviewed under `legacy` after this change merged, so that both sides run the same wrapper and loss check.
+3. The caller then switches to `code-review` in a pull request of its own, and its next ~10 pull requests are reviewed under it.
+4. For each pull request the repository owner counts: (a) findings the author or a human reviewer dismissed as false; (b) defects found later in code the pull request changed and traced to it, counted over the same window length after each merge; (c) job minutes of the review job.
+5. The default changes, in a separate pull request, once the `code-review` pull requests show no more of (a), (b) or (c) than the baseline.
+
+The diff review runs `/code-review` without `--comment`, as a departure from the plan agreed on #133: a call that reads third-party issue text would otherwise hold write grants, and its findings would skip the round bands. Whether `/code-review --comment` would post a review body of its own was not measured.
 
 ## Re-review Behavior
 
@@ -213,16 +297,18 @@ When a developer pushes fixes after a review:
 flowchart TD
   A(Developer pushes fix) --> B(Workflow triggers on synchronize)
   B --> C(Shell: Minimize old Claude comments)
-  C --> D(Get full PR diff + previous comments)
+  C --> C2(Shell: Classify every thread and review)
+  C2 --> D(Get full PR diff + previous threads and review bodies)
   D --> E{Previous Claude issue status}
   E -->|Fixed| F(Resolve thread + minimize as outdated)
   E -->|Still present| G(Leave thread open)
   D --> H(Triage bot reviewer comments)
   H --> L(Triage human reviewer comments)
-  F --> I(Analyze diff for new issues)
+  F --> I(Find new issues at this round's band)
   G --> I
   L --> I
-  I --> I2(Post inline comments)
+  I --> I1(Take over this run's loss check result)
+  I1 --> I2(Post inline comments)
   I2 --> J(Submit PR review with verdict)
 ```
 
@@ -233,20 +319,31 @@ The caller workflow must grant these permissions:
 | Permission | Level | Purpose |
 |------------|-------|---------|
 | `contents` | read | Read repository files |
-| `pull-requests` | write | Post review comments |
-| `issues` | write | Manage PR comments/threads and minimize outdated comments via API |
+| `pull-requests` | write | Post the review, inline comments and thread replies; resolve threads |
+| `issues` | write | Minimize outdated Claude comments and rewrite the run's progress comment (shell steps), and the action's progress comment |
 | `id-token` | write | OIDC authentication |
 
-Claude's tool access is restricted to:
+The review step's tool access is restricted to:
 
 - `Read`, `Grep`, `Glob`, `BatchTool` — codebase exploration (read-only)
 - `mcp__github_inline_comment__create_inline_comment` — post inline review comments (built-in MCP tool)
-- `Bash(gh pr review:*)` — submit formal PR review with verdict
 - `Bash(gh pr diff:*)` — read PR diff
 - `Bash(gh pr view:*)` — read PR metadata
-- `Bash(gh api:*)` — manage review threads and comments
+- `Bash(/tmp/claude-review-tools/claude-review-gh:*)` — the wrapper, the only command that writes
 
-No write access to the repository. No ability to run builds, tests, or modify files.
+The wrapper (`.github/scripts/claude-review-gh.sh`) replaces the former `Bash(gh api:*)` and `Bash(gh pr review:*)` grants, which admitted any REST or GraphQL call, and any review event, to a token that can write. It has five verbs, each with a fixed method and query, and refuses anything else without calling `gh`:
+
+| Verb | Allowed only for | Call |
+|------|------------------|------|
+| `reply COMMENT_ID` (body on stdin) | the `comment_id` of a claude, bot or human thread | REST reply to that review comment |
+| `resolve THREAD_ID` | the `thread_id` of a claude, bot or human thread | `resolveReviewThread` |
+| `minimize NODE_ID` | the `node_id` of a claude or bot thread | `minimizeComment`, classifier `OUTDATED` |
+| `copilot-status` | — | Copilot check run of the head commit |
+| `review` (body on stdin) | — | `gh pr review --comment` on this pull request |
+
+Identifiers are checked against `/tmp/classified-threads.json`, and the repository, pull request and head commit come from the read-only configuration, never from the model. The diff review and the loss check hold read-only tools and post nothing. The verdict step warns on every run that lists the permission denials of each Claude call, by tool and the first two words of the command only, so that a grant that fails closed is visible.
+
+No write access to the repository. No ability to run builds, tests, or modify files. PR comment and thread writes go only through the wrapper.
 
 ## Usage
 
@@ -272,6 +369,7 @@ jobs:
     # Optional: direct Claude's attention to specific areas
     # with:
     #   extra_focus: "check backward compatibility of the API changes"
+    #   review_engine: code-review  # pilot only; see review_engine above
 ```
 
 Keep `cancel-in-progress: true` on the pull request's concurrency group. The check accepts a review from `claude[bot]` on any commit, submitted since the run started; the group cancels an older run before a newer run's review could certify it.
@@ -281,8 +379,9 @@ Keep `cancel-in-progress: true` on the pull request's concurrency group. The che
 - **Reusable workflow**: `reusable-claude-code-review.yml`
 - **Project rules**: `CLAUDE.md` in the calling repository
 - **Secret required**: `CLAUDE_CODE_OAUTH_TOKEN`
-- **Timeout**: 30 minutes per review
-- **Check result**: a run is green only if `claude[bot]` submitted a review with a body (a review summary) since the run started, on any commit of the pull request; reviews are read once more after 10 seconds where the first read finds none or fails. A run without one is red, including a run that posted only inline comments, and its progress comment is prefixed with a banner saying so, the original text collapsed below it. The one exception: a run where the action ran no review at all (an empty `conclusion`, most often its workflow validation skip) stays green with a `No Claude review` warning
-- **Max turns**: 62 (measured maximum, see the workflow comment). A run the SDK stops at the limit (`error_max_turns`) stays red. A run that finishes successfully but whose `num_turns` exceeds the limit stays green with a warning, provided it posted a review. Any other failed run stays red
-- **Progress tracking**: `track_progress: true` — shows visual "In progress" → "Completed" status, or is marked as having posted no review summary
-- **Extra focus**: Optional `extra_focus` input to direct the review toward specific concerns
+- **Timeout**: 45 minutes per job, for up to three sequential Claude calls; the diff review and the loss check are each limited to 10 minutes, and the review step has the remainder
+- **Check result**: a run is green only if `claude[bot]` submitted a review with a body (a review summary) since the run started, on any commit of the pull request; reviews are read once more after 10 seconds where the first read finds none or fails. A run without one is red, including a run that posted only inline comments, and its progress comment is prefixed with a banner saying so, the original text collapsed below it. Under `code-review`, a diff review whose result is not a success is also red, since that round reviewed no new code. A loss check that fails or does not run only warns. The one exception: a run where the action ran no review at all (an empty `conclusion`, most often its workflow validation skip) stays green with a `No Claude review` warning
+- **Max turns**: 62 (measured maximum, see the workflow comment), reused unmeasured for the diff review and the loss check. A run the SDK stops at the limit (`error_max_turns`) stays red. A run that finishes successfully but whose `num_turns` exceeds the limit stays green with a warning, provided it posted a review. Any other failed run stays red
+- **Progress tracking**: `track_progress: true` on the review step — shows visual "In progress" → "Completed" status, or is marked as having posted no review summary. The diff review and the loss check post no progress comment
+- **Extra focus**: Optional `extra_focus` input to direct the review toward specific concerns; under `code-review` it is also written into the diff review's context file
+- **Review engine**: Optional `review_engine` input, `legacy` (default) or `code-review`; see [review_engine](#review_engine)

@@ -38,7 +38,7 @@ This repository contains **GitHub Actions workflows (reusable and caller/CI)** a
 
 ## Review Architecture
 
-- Claude Code Review (`reusable-claude-code-review.yml`) runs on `pull_request` events — reviews code and triages previous review threads (from Claude, bot reviewers, and human reviewers)
+- Claude Code Review (`reusable-claude-code-review.yml`) runs on `pull_request` events — classifies every review thread and review in a shell step, runs a loss check on rewritten prose and comments where the diff removes such lines, finds new issues either in its own review prompt (`review_engine: legacy`, the default) or through the bundled `/code-review` (`review_engine: code-review`, in pilot), and triages previous review threads (from Claude, bot reviewers, and human reviewers). Its scripts live in `.github/scripts/`, are read from the workflow's own commit, and every write to the pull request goes through the `claude-review-gh.sh` wrapper (see `docs/claude-code-review.md`)
 - Claude Code (`reusable-claude.yml`) runs on `issue_comment`, `pull_request_review_comment`, `pull_request_review`, and `issues` events — invokes `claude-code-action` when a human mentions `@claude` (all bot actors excluded via `sender.type != 'Bot'`)
 
 ### Known Limitation: `pull_request_review` trigger and OAuth
