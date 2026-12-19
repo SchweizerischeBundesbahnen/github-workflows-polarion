@@ -498,10 +498,11 @@ jobs:
           fi
           result='{}'
           if [[ -n "$EXECUTION_FILE" && -f "$EXECUTION_FILE" ]]; then
-            # The action sets execution_file on success and failure (run.ts:318): a JSON
+            # The action sets execution_file on success and failure (run.ts): a JSON
             # array of SDK messages, whose "result" message carries subtype, is_error,
-            # num_turns and permission_denials. An unreadable or empty file leaves '{}',
-            # which fails closed below.
+            # num_turns and permission_denials, and may carry the fields that state why
+            # it returned: result, errors, api_error_status and terminal_reason. An
+            # unreadable or empty file leaves '{}', which fails closed below.
             result=$(jq -c 'map(select(.type == "result")) | last // {}' "$EXECUTION_FILE") \
               || result='{}'
             [[ -n "$result" ]] || result='{}'
@@ -509,14 +510,80 @@ jobs:
           echo "=== Result ==="
           jq '{subtype, is_error, num_turns}' <<<"$result"
           if [[ "$OUTCOME" != success ]]; then
-            # The action logs only a count of denials (run-claude-sdk.ts:150). Printed
-            # for a failed run only, since the log of a public repository is public.
+            # With show_full_output off, as here, the action logs only a count of
+            # denials (run-claude-sdk.ts, its sanitized result summary). These and the
+            # reason below are printed for a failed run only, since the log of a
+            # public repository is public.
+            # Only object entries of a list are printed, and a failure is reported
+            # rather than ending the step, so that a malformed permission_denials
+            # cannot skip the reason and the error below. Each denial is printed
+            # indented and with its line breaks replaced, so that no line of it starts
+            # with text the runner reads as a workflow command, whatever its tool name
+            # or tool input holds.
             echo "=== Permission denials ==="
-            jq -r '.permission_denials // [] | .[]
-              | "\(.tool_name): \(.tool_input | tostring | .[0:300])"' <<<"$result"
+            jq -r '.permission_denials // [] | if type == "array" then .[] else empty end
+              | select(type == "object")
+              | "  \(.tool_name): \(.tool_input | tostring | .[0:300])"
+              | gsub("[\r\n]"; " ")' <<<"$result" \
+              || echo "The permission denials could not be printed"
             # Only a successful, non-error result is forgivable, and only when this
             # run posted a review (below). Any other failed run is red without a read.
             if ! jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
+              # States why the action returned, so that a usage limit, an authentication
+              # failure and other errors can be told apart without a rerun. Per the
+              # claude-agent-sdk version the pinned action requires: an error subtype
+              # carries errors, which the action also logs; subtype success carries
+              # result and may carry api_error_status; both may carry terminal_reason,
+              # an enum such as blocking_limit. result is printed only
+              # for subtype success with is_error exactly true, the one case in which
+              # the SDK documents it as error text; any other result carrying one,
+              # is_error absent included, may hold the final review text. Even then,
+              # where permission_denials lists a denial carrying auto_mode_unchecked,
+              # result is the final assistant text, so it is withheld. A
+              # permission_denials that is present but not a list, or an entry of it
+              # that is not an object, cannot show the absence of that marker, so it
+              # withholds too. Every printed value is bounded: result, each of the
+              # first 5 errors, and any string or non-scalar api_error_status or
+              # terminal_reason is cut to 500 characters and marked where cut, the same
+              # class of exposure as the 300 characters of tool input printed above;
+              # numbers and booleans are printed as they are, and empty values are left
+              # out. The block is printed as JSON, whose escaping keeps every string on
+              # one line, so no part of the text can start a line the runner reads as a
+              # workflow command; -a also escapes non-ASCII characters. A failure here
+              # must not skip the error below, and is reported as such rather than as a
+              # result without error text.
+              reason_extracted=true
+              reason=$(jq -c 'def cut: tostring
+                    | if length > 500 then .[0:500] + "\u2026" else . end;
+                  def bound: if type == "string" or type == "array" or type == "object"
+                    then cut else . end;
+                  (.permission_denials
+                      | if type == "array"
+                        then any(.[]; type != "object" or .auto_mode_unchecked != null)
+                        else . != null end) as $assistant_text
+                  | (.subtype == "success" and .is_error == true
+                      and (.result | type) == "string" and .result != "") as $text
+                  | {result: (if $text and ($assistant_text | not)
+                       then .result | cut else null end),
+                     result_withheld: (if $text and $assistant_text
+                       then "permission_denials lists a denial with auto_mode_unchecked, or is malformed, so result may be the final assistant text"
+                       else null end),
+                     errors: (if (.errors | type) == "array"
+                       then .errors[0:5] | map(cut) else null end),
+                     api_error_status: (.api_error_status | bound),
+                     terminal_reason: (.terminal_reason | bound)}
+                  | with_entries(select(.value != null and .value != "" and .value != []))' \
+                <<<"$result") || reason_extracted=false
+              echo "=== Reason ==="
+              if [[ "$result" == '{}' ]]; then
+                echo 'No result message was read; the cause is in the log of the step "Run Claude Code Review"'
+              elif [[ "$reason_extracted" != true ]]; then
+                echo "The reason could not be extracted from the result message"
+              elif [[ "$reason" == '{}' ]]; then
+                echo "The result carries no error text; see subtype above"
+              else
+                jq -a . <<<"$reason" || true
+              fi
               echo "::error::claude-code-action failed without a completed review from this run"
               exit 1
             fi
