@@ -7,7 +7,7 @@ on:
 permissions: {}
 jobs:
   release-please:
-    uses: ./.github/workflows/reusable-release-please.yml
+    uses: $/.github/workflows/reusable-release-please.yml
     permissions:
       contents: write
       pull-requests: write

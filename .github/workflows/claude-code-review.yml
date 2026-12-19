@@ -21,7 +21,7 @@ concurrency:
 permissions: {}
 jobs:
   claude-review:
-    uses: ./.github/workflows/reusable-claude-code-review.yml
+    uses: $/.github/workflows/reusable-claude-code-review.yml
     permissions:
       actions: read
       contents: read

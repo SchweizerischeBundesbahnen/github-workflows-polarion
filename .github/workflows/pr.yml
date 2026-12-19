@@ -6,6 +6,6 @@ on:
 permissions: {}
 jobs:
   check-conventional-commit:
-    uses: ./.github/workflows/reusable-pr.yml
+    uses: $/.github/workflows/reusable-pr.yml
     permissions:
       contents: read
