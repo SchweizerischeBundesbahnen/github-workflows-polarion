@@ -500,8 +500,9 @@ jobs:
           if [[ -n "$EXECUTION_FILE" && -f "$EXECUTION_FILE" ]]; then
             # The action sets execution_file on success and failure (run.ts:318): a JSON
             # array of SDK messages, whose "result" message carries subtype, is_error,
-            # num_turns and permission_denials. An unreadable or empty file leaves '{}',
-            # which fails closed below.
+            # num_turns and permission_denials, and the fields that state why it
+            # returned: result, errors, api_error_status and terminal_reason. An
+            # unreadable or empty file leaves '{}', which fails closed below.
             result=$(jq -c 'map(select(.type == "result")) | last // {}' "$EXECUTION_FILE") \
               || result='{}'
             [[ -n "$result" ]] || result='{}'
@@ -509,14 +510,50 @@ jobs:
           echo "=== Result ==="
           jq '{subtype, is_error, num_turns}' <<<"$result"
           if [[ "$OUTCOME" != success ]]; then
-            # The action logs only a count of denials (run-claude-sdk.ts:150). Printed
-            # for a failed run only, since the log of a public repository is public.
+            # The action logs only a count of denials (run-claude-sdk.ts:150). These and
+            # the reason below are printed for a failed run only, since the log of a
+            # public repository is public.
             echo "=== Permission denials ==="
             jq -r '.permission_denials // [] | .[]
               | "\(.tool_name): \(.tool_input | tostring | .[0:300])"' <<<"$result"
             # Only a successful, non-error result is forgivable, and only when this
             # run posted a review (below). Any other failed run is red without a read.
             if ! jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
+              # States why the action returned, so that a usage limit, an authentication
+              # failure and other errors can be told apart without a rerun. Per the
+              # claude-agent-sdk version the pinned action requires: an error subtype
+              # carries errors, which the action also logs; subtype success with
+              # is_error true carries result and api_error_status; both carry
+              # terminal_reason, an enum such as blocking_limit, printed whole. Where
+              # the run had permission denials, result holds the final assistant text
+              # rather than error text, so it is withheld. Otherwise each string, and
+              # each of the first 5 errors, is cut to 500 characters and marked where
+              # cut: the same class of exposure as the 300 characters of tool input
+              # printed above. ASCII-only JSON keeps any line of the text from being
+              # read as a workflow command. A failure here must not skip the error below.
+              reason=$(jq -c -a 'def cut: tostring
+                    | if length > 500 then .[0:500] + "\u2026" else . end;
+                  (if type == "object" then . else {} end)
+                  | (.permission_denials
+                      | if type == "array" then length > 0 else . != null end) as $denied
+                  | ((.result | type) == "string" and .result != "") as $text
+                  | {result: (if $text and ($denied | not) then .result | cut else null end),
+                     result_withheld: (if $text and $denied
+                       then "the run had permission denials" else null end),
+                     errors: (if (.errors | type) == "array"
+                       then .errors[0:5] | map(cut) else null end),
+                     api_error_status,
+                     terminal_reason}
+                  | with_entries(select(.value != null and .value != "" and .value != []))' \
+                <<<"$result") || reason='{}'
+              echo "=== Reason ==="
+              if [[ "$result" == '{}' ]]; then
+                echo "No result message was read from the execution file"
+              elif [[ "$reason" == '{}' ]]; then
+                echo "The result carries no error text; see subtype above"
+              else
+                jq -a . <<<"$reason" || true
+              fi
               echo "::error::claude-code-action failed without a completed review from this run"
               exit 1
             fi
