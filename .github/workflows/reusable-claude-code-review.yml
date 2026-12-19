@@ -524,31 +524,45 @@ jobs:
               # claude-agent-sdk version the pinned action requires: an error subtype
               # carries errors, which the action also logs; subtype success with
               # is_error true carries result and api_error_status; both carry
-              # terminal_reason, an enum such as blocking_limit, printed whole. Where
-              # the run had permission denials, result holds the final assistant text
-              # rather than error text, so it is withheld. Otherwise each string, and
-              # each of the first 5 errors, is cut to 500 characters and marked where
-              # cut: the same class of exposure as the 300 characters of tool input
-              # printed above. ASCII-only JSON keeps any line of the text from being
-              # read as a workflow command. A failure here must not skip the error below.
-              reason=$(jq -c -a 'def cut: tostring
+              # terminal_reason, an enum such as blocking_limit. With is_error true,
+              # result is the error text, except where permission_denials lists a
+              # denial carrying auto_mode_unchecked: result is then the final
+              # assistant text, so it is withheld. A permission_denials that is not a
+              # list, or an entry of it that is not an object, cannot show the absence
+              # of that marker, so it withholds too. Every printed value is bounded:
+              # result, each of the first 5 errors, and any string or non-scalar
+              # api_error_status or terminal_reason is cut to 500 characters and marked
+              # where cut, the same class of exposure as the 300 characters of tool
+              # input printed above; numbers and null are printed as they are.
+              # ASCII-only JSON keeps any line of the text from being read as a
+              # workflow command. A failure here must not skip the error below, and is
+              # reported as such rather than as a result without error text.
+              reason_extracted=true
+              reason=$(jq -c 'def cut: tostring
                     | if length > 500 then .[0:500] + "\u2026" else . end;
-                  (if type == "object" then . else {} end)
-                  | (.permission_denials
-                      | if type == "array" then length > 0 else . != null end) as $denied
+                  def bound: if type == "string" or type == "array" or type == "object"
+                    then cut else . end;
+                  (.permission_denials
+                      | if type == "array"
+                        then any(.[]; type != "object" or .auto_mode_unchecked != null)
+                        else . != null end) as $assistant_text
                   | ((.result | type) == "string" and .result != "") as $text
-                  | {result: (if $text and ($denied | not) then .result | cut else null end),
-                     result_withheld: (if $text and $denied
-                       then "the run had permission denials" else null end),
+                  | {result: (if $text and ($assistant_text | not)
+                       then .result | cut else null end),
+                     result_withheld: (if $text and $assistant_text
+                       then "permission_denials lists a denial with auto_mode_unchecked, or is malformed, so result may be the final assistant text"
+                       else null end),
                      errors: (if (.errors | type) == "array"
                        then .errors[0:5] | map(cut) else null end),
-                     api_error_status,
-                     terminal_reason}
+                     api_error_status: (.api_error_status | bound),
+                     terminal_reason: (.terminal_reason | bound)}
                   | with_entries(select(.value != null and .value != "" and .value != []))' \
-                <<<"$result") || reason='{}'
+                <<<"$result") || reason_extracted=false
               echo "=== Reason ==="
               if [[ "$result" == '{}' ]]; then
-                echo "No result message was read from the execution file"
+                echo 'No result message was read from the execution file: the action failed before or outside the SDK run; its cause is in the log of the step "Run Claude Code Review"'
+              elif [[ "$reason_extracted" != true ]]; then
+                echo "The reason could not be extracted from the result message"
               elif [[ "$reason" == '{}' ]]; then
                 echo "The result carries no error text; see subtype above"
               else
