@@ -460,6 +460,48 @@ case_removed_docstring_marker() {
   finish "$name"
 }
 
+case_removed_star_continuation() {
+  local name="removed *rate continuation line in .js: needed=false"
+  begin "$name" || return 0
+  if ! {
+    put calc.js "const total = base" "  *rate;" "export default total;" &&
+      base_commit &&
+      put calc.js "const total = base*rate;" "export default total;" &&
+      head_commit
+  }; then
+    setup_failed "$name" "git"
+    return 0
+  fi
+  run_prepare
+  expect_needed false
+  finish "$name"
+}
+
+case_removed_dockerfile_prod_comment() {
+  local name="removed # comment in Dockerfile.prod and ci/app.Dockerfile: needed=true"
+  begin "$name" || return 0
+  if ! {
+    put Dockerfile.prod "FROM alpine:3.20" "# Pin the mirror: the default one drops TLS 1.2." \
+      "RUN apk add curl" &&
+      put ci/app.Dockerfile "FROM alpine:3.20" "# Keep in step with Dockerfile.prod." \
+        "RUN apk add jq" &&
+      base_commit &&
+      put Dockerfile.prod "FROM alpine:3.20" "RUN apk add curl" &&
+      put ci/app.Dockerfile "FROM alpine:3.20" "RUN apk add jq" &&
+      head_commit
+  }; then
+    setup_failed "$name" "git"
+    return 0
+  fi
+  run_prepare
+  expect_needed true
+  expect_copy base Dockerfile.prod "$BASE_T"
+  expect_copy head Dockerfile.prod "$HEAD_T"
+  expect_manifest_line "Dockerfile.prod${TAB}changed"
+  expect_manifest_line "ci/app.Dockerfile${TAB}changed"
+  finish "$name"
+}
+
 case_prose_additions_only
 case_changed_markdown
 case_removed_py_comment
@@ -473,6 +515,8 @@ case_removed_txt_line
 case_removed_ts_comment
 case_deleted_py_with_comments
 case_removed_docstring_marker
+case_removed_star_continuation
+case_removed_dockerfile_prod_comment
 
 echo "$PASSED passed, $FAILED failed"
 if [ "$FAILED" -ne 0 ]; then

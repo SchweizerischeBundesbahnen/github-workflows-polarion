@@ -13,14 +13,17 @@
 #   - a code file lost a comment line. A removed line is a comment line when,
 #     after leading whitespace is stripped, it begins with a marker for its
 #     extension:
-#       #           .py .sh .bash .yml .yaml .toml .rb Dockerfile
+#       #           .py .sh .bash .yml .yaml .toml .rb, and Dockerfile,
+#                   Dockerfile.<x> and *.dockerfile in any case
 #                   (never #! and never #include)
-#       // /* *     .java .kt .js .jsx .mjs .ts .tsx .go .rs .cs .c .h .cpp
+#       // /* *     .java .kt .js .jsx .mjs .ts .tsx .go .rs .cs .c .h .cpp;
+#                   * counts only where a space, / or the line end follows it
 #       """ '''     .py
 #     A deleted code file does not make the check needed.
 # Limits of this heuristic: trailing comments (code and comment on one line),
 # docstring body lines without a marker, and extensions outside the lists
-# above are not seen; *.txt is not prose here.
+# above are not seen; *.txt is not prose here. A wrapped code line starting
+# "* " or a lone "*" is still taken for a comment line.
 #
 # When needed, it copies whole versions, first of the files that lost text,
 # then of the prose files text may have moved to (added, renamed, or changed
@@ -96,7 +99,7 @@ kind_for() {
   case $lower in
     *.md | *.mdx | *.rst) KIND=prose ;;
     *.py) KIND=hash-quote ;;
-    *.sh | *.bash | *.yml | *.yaml | *.toml | *.rb | dockerfile) KIND="hash" ;;
+    *.sh | *.bash | *.yml | *.yaml | *.toml | *.rb | dockerfile | dockerfile.* | *.dockerfile) KIND="hash" ;;
     *.java | *.kt | *.js | *.jsx | *.mjs | *.ts | *.tsx | *.go | *.rs | *.cs | *.c | *.h | *.cpp) KIND=slash ;;
     *) KIND=none ;;
   esac
@@ -123,7 +126,7 @@ removed_match() {
         next
       }
       if (index(kind, "hash") && substr(line, 1, 1) == "#" && substr(line, 1, 2) != "#!" && substr(line, 1, 8) != "#include") { found = 1; exit }
-      if (kind == "slash" && (substr(line, 1, 2) == "//" || substr(line, 1, 2) == "/*" || substr(line, 1, 1) == "*")) { found = 1; exit }
+      if (kind == "slash" && (substr(line, 1, 2) == "//" || substr(line, 1, 2) == "/*" || (substr(line, 1, 1) == "*" && (length(line) == 1 || substr(line, 2, 1) == " " || substr(line, 2, 1) == "/")))) { found = 1; exit }
       if (index(kind, "quote") && (substr(line, 1, 3) == dq || substr(line, 1, 3) == sq)) { found = 1; exit }
     }
     END { if (found) exit 0; exit 1 }

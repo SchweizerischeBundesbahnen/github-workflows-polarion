@@ -230,8 +230,8 @@ case_one_page_classified() {
       author_login: "claude", author_type: "Bot", category: "claude"}' \
     "claude thread T1 fields differ" || return 0
   expect_jq "$name" "$th" \
-    '(.human_threads[] | select(.thread_id == "T4") | .body | length) == 200' \
-    "thread body not cut to 200 characters" || return 0
+    '(.human_threads[] | select(.thread_id == "T4") | .body | length) == 250' \
+    "thread body of 250 characters not kept whole" || return 0
   # shellcheck disable=SC2016  # $t is a jq variable, not a shell one
   expect_jq "$name" "$th" \
     '(.human_threads[] | select(.thread_id == "T5")) as $t
@@ -349,16 +349,25 @@ case_round_two_pages() {
 }
 
 case_threads_mismatch_twice() {
-  local name="threads count below totalCount on both reads exits 1"
+  local name="threads count below totalCount on both reads exits 0 with a warning"
   script_present "$name" || return 0
   setup_case
   page "$C/stub/reviewThreads.start.json" reviewThreads "$(threads_range 1 3 bob)" 5 false ""
   empty_reviews
   run_script 100 42
-  expect_rc "$name" 1 || return 0
-  expect_grep "$name" "$C/log" "::error::" "no ::error:: annotation printed" || return 0
+  expect_rc "$name" 0 || return 0
+  expect_grep "$name" "$C/log" "::warning::" "no ::warning:: annotation printed" || return 0
+  if grep -qF "::error::" "$C/log"; then
+    fail "$name" "::error:: printed for a count mismatch"
+    return 0
+  fi
   expect_calls "$name" reviewThreads 2 || return 0
-  expect_no_round "$name" || return 0
+  if ! grep -qx 'review_round=1' "$C/github_output"; then
+    fail "$name" "review_round=1 not written after the warning"
+    return 0
+  fi
+  expect_jq "$name" "$C/out/classified-threads.json" '(.human_threads | length) == 3' \
+    "classified-threads.json not written from the 3 threads read" || return 0
   pass "$name"
 }
 

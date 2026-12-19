@@ -14,9 +14,12 @@
 #   PAGE_SIZE              optional, default 100 (GitHub's maximum): items per page
 #
 # Both connections are read in full, each by its own query, because
-# `gh api graphql --paginate` follows one connection per query. A thread list
-# that is still incomplete after one re-read fails the step: a dropped thread
-# would be neither carried nor triaged.
+# `gh api graphql --paginate` follows one connection per query. Only a page
+# left unread (hasNextPage true on the last page) fails the step. A count of
+# collected items short of totalCount after one re-read only warns, for both
+# connections: whether totalCount counts other users' pending threads and
+# reviews, which this token cannot read, is unmeasured, and no re-read could
+# clear such a mismatch.
 set -euo pipefail
 
 : "${REPO_OWNER:?REPO_OWNER is required}"
@@ -111,9 +114,9 @@ fetch() {
     echo "::error::Reading $conn of $REPO_OWNER/$REPO_NAME#$PR_NUMBER returned no $conn connection"
     exit 1
   fi
-  # Defence only: --paginate keeps requesting pages while hasNextPage is true,
-  # so a last page reporting true cannot come back from the real API. The
-  # totalCount comparison in read_connection is the real completeness check.
+  # The only fatal completeness check. --paginate keeps requesting pages while
+  # hasNextPage is true, so a last page reporting true should not come back
+  # from the real API; the totalCount comparison in read_connection only warns.
   if jq -e --arg c "$conn" \
       '.[-1].data.repository.pullRequest[$c].pageInfo.hasNextPage == true' \
       "$out" > /dev/null; then
@@ -129,12 +132,12 @@ connection_counts() {
      | "\([.[] | (.nodes // [])[]] | length) \(.[-1].totalCount)"' "$2"
 }
 
-# read_connection CONNECTION QUERY OUTPUT_FILE error|warning
+# read_connection CONNECTION QUERY OUTPUT_FILE
 # Reads CONNECTION in full and compares the nodes collected (all nodes, before
 # any filtering) with totalCount; on a mismatch it reads once more, and if the
-# counts still differ it fails (error) or only warns (warning).
+# counts still differ it warns and continues with what was read.
 read_connection() {
-  local conn=$1 query=$2 out=$3 on_mismatch=$4 collected total
+  local conn=$1 query=$2 out=$3 collected total
   fetch "$conn" "$query" "$out"
   read -r collected total <<< "$(connection_counts "$conn" "$out")"
   if [ "$collected" = "$total" ]; then
@@ -148,17 +151,11 @@ read_connection() {
     echo "$conn: read $collected of totalCount $total"
     return 0
   fi
-  if [ "$on_mismatch" = error ]; then
-    echo "::error::$conn of $REPO_OWNER/$REPO_NAME#$PR_NUMBER: read $collected of totalCount $total twice; refusing to classify a partial list"
-    exit 1
-  fi
   echo "::warning::$conn of $REPO_OWNER/$REPO_NAME#$PR_NUMBER: read $collected of totalCount $total twice; continuing with what was read"
 }
 
-read_connection reviewThreads "$threads_query" "$work/threads.json" error
-# Whether reviews.totalCount counts other users' PENDING reviews, which this
-# token cannot read, is unmeasured; a mismatch there is therefore a warning.
-read_connection reviews "$reviews_query" "$work/reviews.json" warning
+read_connection reviewThreads "$threads_query" "$work/threads.json"
+read_connection reviews "$reviews_query" "$work/reviews.json"
 
 # Classify threads deterministically. node_id is the first comment's GraphQL
 # id, the subject of minimizeComment.
@@ -173,7 +170,7 @@ jq --arg pr_author "$PR_AUTHOR" '
       node_id: $thread.comments.nodes[0].id,
       path: $thread.comments.nodes[0].path,
       line: $thread.comments.nodes[0].line,
-      body: ($thread.comments.nodes[0].body // "")[0:200],
+      body: ($thread.comments.nodes[0].body // ""),
       author_login: $author.login,
       author_type: $author.__typename,
       category: (

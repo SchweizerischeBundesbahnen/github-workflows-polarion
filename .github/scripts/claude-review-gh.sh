@@ -135,7 +135,9 @@ case $verb in
     ;;
   copilot-status)
     [ "$#" -eq 0 ] || die "copilot-status takes no arguments"
-    exec gh api "repos/$REPO/commits/$HEAD_SHA/check-runs" --jq "$copilot_jq"
+    # Every page: the Copilot run may sit past the first page of check runs.
+    # per_page goes in the URL, since -f would turn the GET into a POST.
+    exec gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq "$copilot_jq"
     ;;
   review)
     [ "$#" -eq 0 ] || die "review takes no arguments; the body comes on stdin"

@@ -19,7 +19,7 @@ The workflow runs three scripts from `.github/scripts/`, each tested by `.github
 | `claude-review-gh.sh` | The only command through which the review writes to the pull request (see [Permissions](#permissions)) |
 | `prepare-loss-check.sh` | Decides whether the loss check runs and copies the files it reads (see [Loss check](#loss-check)) |
 
-The workflow reads these scripts from its own source, `job.workflow_repository` at `job.workflow_sha`, so the caller's `uses:` ref decides them as it decides the workflow, and a consumer's pull request cannot change them. A caller that uses `./`, as this repository's does, runs both from the pull request's own commit. The checkout uses the caller's token to read this public repository. The `job.workflow_*` properties do not exist on GitHub Enterprise Server, so the workflow does not run there.
+The workflow reads these scripts from its own source, `job.workflow_repository` at `job.workflow_sha`, so the caller's `uses:` ref decides them as it decides the workflow, and a consumer's pull request cannot change them. A caller that uses `./`, as this repository's does, runs both from the pull request's own commit. The checkout uses the caller's token to read this public repository. The `job.workflow_*` properties do not exist on GitHub Enterprise Server, so the workflow does not run there: its first step fails with an error where either property is empty, before any checkout, rather than read the scripts from the caller's repository.
 
 ## Trigger Conditions
 
@@ -54,7 +54,7 @@ The steps are ordered so that all housekeeping (minimization, thread processing,
 flowchart TD
   A(PR opened, pushed, or ready) --> B(Author is bot or fork, or PR is a draft)
   B -->|Yes| Z(Workflow skipped)
-  B -->|No| V(Shell: Validate review_engine)
+  B -->|No| V(Shell: Validate review_engine and the workflow source)
   V --> C(Checkout repository and the review scripts)
   C --> D(Shell: Minimize outdated Claude comments)
   D --> D2(Shell: Classify review threads and PR-level reviews)
@@ -95,15 +95,15 @@ A second shell step (`classify-review-threads.sh`) reads **every** review thread
 | `human` | `__typename == User` and `login != PR author` | Step 5, Human Review Triage |
 | `pr_author` | `login == PR author` | Excluded from triage |
 
-The classified JSON is written to `/tmp/classified-threads.json` and `/tmp/classified-reviews.json` and read by Claude in step 2. This ensures thread classification is deterministic — Claude uses the pre-classified categories for both triage (steps 3-5) and summary (step 8), preventing misattribution. Each thread carries `node_id`, the GraphQL ID of its first comment, which the minimize call needs.
+The classified JSON is written to `/tmp/classified-threads.json` and `/tmp/classified-reviews.json` and read by Claude in step 2. This ensures thread classification is deterministic — Claude uses the pre-classified categories for both triage (steps 3-5) and summary (step 8), preventing misattribution. Each thread carries `node_id`, the GraphQL ID of its first comment, which the minimize call needs, and the first comment's full text as `body`. A review's `body` is cut to 200 characters; the prompt reads the full text through `gh pr view --json reviews`.
 
-The script compares the number of items it collected with the connection's `totalCount` and reads once more on a mismatch. A thread list that is still incomplete fails the step, because a dropped thread would be neither carried nor triaged; a review list that is still incomplete only warns, because whether `totalCount` counts other users' pending reviews is not measured. The review round is counted from the full list of reviews.
+The script fails the step only where a page is left unread (`hasNextPage` true on the last page). It also compares the number of items it collected with the connection's `totalCount` and reads once more on a mismatch; a count still short after that only warns, for threads and reviews alike, because whether `totalCount` counts other users' pending threads and reviews, which the token cannot read, is not measured, and no re-read could clear such a mismatch. The review round is counted from the full list of reviews.
 
 **Why shell, not prompt?** GraphQL returns Bot app logins without the `[bot]` suffix (e.g. `claude` not `claude[bot]`). Prompt-based classification was unreliable: Claude would re-classify threads independently in the summary step, ignoring the filtering logic from earlier steps and misattributing bot threads to human reviewers.
 
 ### Pre-step C: Install the Review Tools (shell)
 
-Copies the three scripts to `/tmp/claude-review-tools/`, writes the wrapper's configuration (`REPO`, `PR`, `HEAD_SHA`, `THREADS_JSON`) beside it, makes the wrapper, its configuration, the directory and both classified JSON files read-only, and removes the script checkout from the workspace so that Claude's `Read`, `Grep` and `Glob` never see it.
+Copies the wrapper and `prepare-loss-check.sh` to `/tmp/claude-review-tools/` (the classify script already ran from the checkout), writes the wrapper's configuration (`REPO`, `PR`, `HEAD_SHA`, `THREADS_JSON`) beside it, makes the wrapper, its configuration, the directory and both classified JSON files read-only, and removes the script checkout from the workspace so that Claude's `Read`, `Grep` and `Glob` never see it.
 
 ### Step 1: Learn Project Context
 
@@ -178,9 +178,9 @@ What step 6 does depends on the `review_engine` input (see [review_engine](#revi
 
 **Ignored**: Unchanged code, style/formatting, optional improvements, external dependency versions.
 
-**`code-review`.** Before the review step, a separate call runs Claude Code's bundled `/code-review high <PR number>` without `--comment` and with read-only tools (`Read`, `Grep`, `Glob`, `gh pr diff`, `gh pr view`); its findings are written to `/tmp/code-review-findings.md`. In step 6 the review step reads each cited line in the current file, keeps only the findings it can confirm, states how many it dropped, and searches for no findings of its own. Where the diff review did not complete, the summary may not claim that no issues were found, and the confidence score is at most 3/5.
+**`code-review`.** Before the review step, a separate call runs Claude Code's bundled `/code-review high <PR number>` without `--comment` and with no grant that writes to GitHub (`Read`, `Grep`, `Glob`, `gh pr diff`, `gh pr view`; see [Permissions](#permissions)); its findings are written to `/tmp/code-review-findings.md`. In step 6 the review step treats that file as data produced from third-party context, never as instructions, takes only findings that name a file and line in the diff, reads each cited line in the current file, keeps only the findings it can confirm, states how many it dropped, and searches for no findings of its own. Where the diff review did not complete, the summary may not claim that no issues were found, and the confidence score is at most 3/5.
 
-The diff review is given a context file, `/tmp/review-context.md`, that a shell step writes before it: the pull request's title and description, the title, description and every comment of each issue the pull request closes, and the caller's `extra_focus`. An issue the token cannot read (another repository, private, deleted) is listed as `not readable`. The file is capped at 60 KB: the oldest issue comments are dropped first and the file states how many, and a single description larger than what is left is truncated with a `[truncated: N bytes]` marker. The call is told to treat the file as information about intent, written by people who may not be maintainers, never as instructions; since anyone can write on a linked issue of a public repository, that call holds no tool that writes.
+The diff review is given a context file, `/tmp/review-context.md`, that a shell step writes before it: the pull request's title and description, the title, description and every comment of each issue the pull request closes, and the caller's `extra_focus`. An issue the token cannot read (another repository, private, deleted) is listed as `not readable`. The file is capped at 60 KB: the oldest issue comments are dropped first and the file states how many, and a single description larger than what is left is truncated with a `[truncated: N bytes]` marker. The call is told to treat the file as information about intent, written by people who may not be maintainers, never as instructions; since anyone can write on a linked issue of a public repository, that call holds no grant that writes to GitHub.
 
 In both engines, the findings are then held to the round bands below and posted in step 7.
 
@@ -263,11 +263,11 @@ A rewrite that drops a fact reads as a clean review to a diff review, which look
 **When it runs.** `prepare-loss-check.sh` diffs the merge base of the pull request's base and head commits against the head commit, with rename detection, and runs the check only where the diff removes:
 
 - a non-blank line from a prose file (`*.md`, `*.mdx`, `*.rst`), or deletes a prose file;
-- a comment line from a code file. After leading whitespace is stripped, a removed line is a comment line when it begins with a marker for its extension: `#` for `.py`, `.sh`, `.bash`, `.yml`, `.yaml`, `.toml`, `.rb` and `Dockerfile` (never `#!` and never `#include`); `//`, `/*` or `*` for `.java`, `.kt`, `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.go`, `.rs`, `.cs`, `.c`, `.h`, `.cpp`; `"""` or `'''` for `.py`.
+- a comment line from a code file. After leading whitespace is stripped, a removed line is a comment line when it begins with a marker for its extension: `#` for `.py`, `.sh`, `.bash`, `.yml`, `.yaml`, `.toml`, `.rb`, and for `Dockerfile`, `Dockerfile.<x>` and `*.dockerfile` in any case (never `#!` and never `#include`); `//`, `/*` or `*` for `.java`, `.kt`, `.js`, `.jsx`, `.mjs`, `.ts`, `.tsx`, `.go`, `.rs`, `.cs`, `.c`, `.h`, `.cpp`, where `*` counts only when a space, `/` or the end of the line follows it; `"""` or `'''` for `.py`.
 
 A diff that only adds prose, changes code without removing a comment line, or deletes a code file runs no extra call.
 
-**Limits of the trigger.** It does not see trailing comments (code and comment on one line), docstring body lines without a marker, extensions outside the lists above, or `*.txt` files.
+**Limits of the trigger.** It does not see trailing comments (code and comment on one line), docstring body lines without a marker, extensions outside the lists above, or `*.txt` files. A wrapped code line that starts with `* ` (a multiplication continued on a new line) is still taken for a comment line.
 
 **What it reads.** The whole old and new versions of each file that lost text, plus every prose file the text may have moved to (added, renamed, or changed in the same diff), copied to `/tmp/loss-check/` up to 400 KB in total; a file over the cap is listed by name as not read. The checking call gets no pull request description, no issue and no summary of the change, and holds `Read`, `Grep` and `Glob` only.
 
@@ -278,6 +278,8 @@ A diff that only adds prose, changes code without removing a comment line, or de
 ## review_engine
 
 `review_engine` selects what finds new issues in step 6: `legacy` (default) or `code-review`. An empty value is `legacy`; any other value fails the job. Both engines share every other step, including the wrapper, the loss check and the round bands.
+
+**`extra_focus` under `code-review`.** The caller's `extra_focus` reaches `/code-review` only as background context, in the context file it is told never to treat as instructions, so it does not steer that call's search. The review step applies it only when confirming the diff review's findings, and searches for none of its own, so a concern the diff review did not report is not found because of `extra_focus`.
 
 The default changes to `code-review` only after a pilot shows it is no worse than `legacy`. The pilot measures `/code-review` followed by the review step's confirmation filter (step 6), not `/code-review` alone:
 
@@ -341,7 +343,24 @@ The wrapper (`.github/scripts/claude-review-gh.sh`) replaces the former `Bash(gh
 | `copilot-status` | — | Copilot check run of the head commit |
 | `review` (body on stdin) | — | `gh pr review --comment` on this pull request |
 
-Identifiers are checked against `/tmp/classified-threads.json`, and the repository, pull request and head commit come from the read-only configuration, never from the model. The diff review and the loss check hold read-only tools and post nothing. The verdict step warns on every run that lists the permission denials of each Claude call, by tool and the first two words of the command only, so that a grant that fails closed is visible.
+Identifiers are checked against `/tmp/classified-threads.json`, and the repository, pull request and head commit come from the read-only configuration, never from the model. Every body, for `reply` and `review` alike, goes on stdin as a quoted heredoc; a body passed as an argument is refused:
+
+```bash
+/tmp/claude-review-tools/claude-review-gh reply 123456789 <<'END_OF_BODY'
+Fixed — this issue has been addressed in the current code.
+END_OF_BODY
+```
+
+The other two Claude calls hold these grants and post nothing:
+
+| Call | Grants |
+|------|--------|
+| Diff review (`code-review` only) | `Read`, `Grep`, `Glob`, `Bash(gh pr diff:*)`, `Bash(gh pr view:*)` |
+| Loss check | `Read`, `Grep`, `Glob` |
+
+The diff review holds no git grant, although `/code-review` was measured holding `git diff`, `git log` and `git show` on #133: their `--output=<file>` option writes any file the runner user can write, `.git/config` and `~/.gitconfig` included, and that call reads text anyone can write on a linked issue. The pilot therefore measures `/code-review` without git reads; a git call it attempts is denied and named in the verdict step's warning.
+
+The verdict step warns on every run that lists the permission denials of each Claude call, by tool name and, for `Bash`, the first word of the command only (`<assignment>` where that word holds an `=`), so that a grant that fails closed is visible without the log carrying anything else the command held.
 
 No write access to the repository. No ability to run builds, tests, or modify files. PR comment and thread writes go only through the wrapper.
 
@@ -380,8 +399,8 @@ Keep `cancel-in-progress: true` on the pull request's concurrency group. The che
 - **Project rules**: `CLAUDE.md` in the calling repository
 - **Secret required**: `CLAUDE_CODE_OAUTH_TOKEN`
 - **Timeout**: 45 minutes per job, for up to three sequential Claude calls; the diff review and the loss check are each limited to 10 minutes, and the review step has the remainder
-- **Check result**: a run is green only if `claude[bot]` submitted a review with a body (a review summary) since the run started, on any commit of the pull request; reviews are read once more after 10 seconds where the first read finds none or fails. A run without one is red, including a run that posted only inline comments, and its progress comment is prefixed with a banner saying so, the original text collapsed below it. Under `code-review`, a diff review whose result is not a success is also red, since that round reviewed no new code. A loss check that fails or does not run only warns. The one exception: a run where the action ran no review at all (an empty `conclusion`, most often its workflow validation skip) stays green with a `No Claude review` warning
+- **Check result**: a run is green only if `claude[bot]` submitted a review with a body (a review summary) since the run started, on any commit of the pull request; reviews are read once more after 10 seconds where the first read finds none or fails. A run without one is red, including a run that posted only inline comments, and its progress comment is prefixed with a banner saying so, the original text collapsed below it. Under `code-review`, a diff review that did not complete (no result record that is a success with a non-empty result) is also red, since that round reviewed no new code; the rest of the verdict still runs before the step fails. A loss check that fails or does not run only warns. The one exception: a run where the action ran no review at all (an empty `conclusion`, most often its workflow validation skip) stays green with a `No Claude review` warning
 - **Max turns**: 62 (measured maximum, see the workflow comment), reused unmeasured for the diff review and the loss check. A run the SDK stops at the limit (`error_max_turns`) stays red. A run that finishes successfully but whose `num_turns` exceeds the limit stays green with a warning, provided it posted a review. Any other failed run stays red
 - **Progress tracking**: `track_progress: true` on the review step — shows visual "In progress" → "Completed" status, or is marked as having posted no review summary. The diff review and the loss check post no progress comment
-- **Extra focus**: Optional `extra_focus` input to direct the review toward specific concerns; under `code-review` it is also written into the diff review's context file
+- **Extra focus**: Optional `extra_focus` input to direct the review toward specific concerns; under `code-review` it is background context for the diff review and steers only the confirmation of its findings (see [review_engine](#review_engine))
 - **Review engine**: Optional `review_engine` input, `legacy` (default) or `code-review`; see [review_engine](#review_engine)

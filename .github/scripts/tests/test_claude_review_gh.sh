@@ -188,7 +188,7 @@ case_minimize_argv() {
 
 case_copilot_status_argv() {
   run_wrapper /dev/null copilot-status
-  expect_called_with api "$REPO_PATH/commits/$SHA/check-runs" --jq "$COPILOT_JQ"
+  expect_called_with api --paginate "$REPO_PATH/commits/$SHA/check-runs?per_page=100" --jq "$COPILOT_JQ"
 }
 
 case_review_argv_and_stdin() {
@@ -333,7 +333,7 @@ case_conf_parsed_not_sourced() {
   write_conf "# comment line" "FOO=bar" "X=\$(touch $WORK/pwned1)" "touch $WORK/pwned2" \
     "REPO=octo-org/octo-repo" "PR=42" "HEAD_SHA=$SHA" "THREADS_JSON=$THREADS"
   run_wrapper /dev/null copilot-status
-  expect_called_with api "$REPO_PATH/commits/$SHA/check-runs" --jq "$COPILOT_JQ" || return 1
+  expect_called_with api --paginate "$REPO_PATH/commits/$SHA/check-runs?per_page=100" --jq "$COPILOT_JQ" || return 1
   if [ -e "$WORK/pwned1" ] || [ -e "$WORK/pwned2" ]; then
     detail="the conf was executed"
     return 1
