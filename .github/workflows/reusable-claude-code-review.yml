@@ -172,9 +172,9 @@ jobs:
       # pull request (#133, part 2). It reads claude-review-gh.conf from its own
       # directory and checks every identifier against the classified threads, so
       # the configuration, the threads file and the directory are made read-only.
-      # It runs before the diff review, whose git reads can write a file through
-      # --output=. The classify script is not copied: it ran from the checkout
-      # in the step above, its only route.
+      # It runs before any Claude call, so that no call sees the script checkout
+      # or a writable wrapper. The classify script is not copied: it ran from
+      # the checkout in the step above, its only route.
       - name: Install the review tools
         shell: bash
         env:
