@@ -35,7 +35,9 @@
 # escaping keeps every string on one line, so no part of the text can start a
 # line the runner reads as a workflow command; -a also escapes non-ASCII
 # characters. A failure to extract is reported as such rather than as a result
-# without error text.
+# without error text. On a malformed execution file, jq's own error line
+# reaches the log on stderr; it starts with `jq:` or `parse error`, never with
+# `::`.
 #
 # The lines between the two marker lines below are copied verbatim into the
 # step "State why Claude Code failed" of .github/workflows/reusable-claude.yml,

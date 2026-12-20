@@ -62,15 +62,27 @@ jobs:
       # documented session guard), so the session cannot set this step's
       # environment through them; the absolute interpreter and the PATH reset
       # keep the step off directories outside /usr/bin and /bin, such as
-      # /usr/local/bin, which a session holding sudo could write. The fallback
-      # is the action's fixed execution file path, safe here because this job
-      # has only one action step.
+      # /usr/local/bin, which a session holding sudo could write. So that its
+      # safety does not rest on that guard alone, the step's env empties
+      # BASH_ENV, LD_PRELOAD and LD_LIBRARY_PATH, as the action's own hardened
+      # step does; it leaves out that step's DYLD_* variables, which only the
+      # macOS dynamic loader reads while this job runs on ubuntu-latest, and
+      # NODE_OPTIONS, which only node reads and this step does not start. The
+      # fallback reads the action's fixed execution file path, which the session
+      # can write; a forged record there can reach this log, but only within the
+      # same bounds, which is accepted because the session can already publish
+      # text through its step summary and progress comment, and the action
+      # itself points execution_file at that path (this job has only one action
+      # step to write it).
       - name: State why Claude Code failed
         if: failure() && steps.claude.outcome == 'failure'
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         env:
           STEP_NAME: Run Claude Code
           RESULT_FILE: ${{ steps.claude.outputs.execution_file }}
+          BASH_ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
         run: |
           PATH=/usr/bin:/bin
           [[ -n "$RESULT_FILE" ]] || RESULT_FILE="$RUNNER_TEMP/claude-execution-output.json"

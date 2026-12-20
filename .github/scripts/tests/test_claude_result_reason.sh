@@ -4,11 +4,16 @@
 # copy in the step "State why Claude Code failed" of
 # .github/workflows/reusable-claude.yml.
 #
-# Every case runs twice: [script] runs the script with `bash <path>`, as the
-# review workflow does; [inline] runs the lines between the two marker lines
-# of reusable-claude.yml, their indentation removed, under
+# Every case but the last two runs twice: [script] runs the script with
+# `bash <path>`, as the review workflow does; [inline] runs the lines between
+# the two marker lines of reusable-claude.yml, their indentation removed, under
 # `bash --noprofile --norc -eo pipefail`, the flags of that step's shell. The
-# last case checks that the two marked bodies are the same text.
+# next-to-last case runs that step's whole run: block, the PATH reset and the
+# RESULT_FILE fallback outside the markers included, under the step's own
+# shell line, with RESULT_FILE empty; where jq is in neither /usr/bin nor /bin
+# it prints a SKIP line and counts as neither passed nor failed, so the
+# summary line, which prints no total, stays accurate. The last case checks
+# that the two marked bodies are the same text.
 #
 # The fixtures are synthetic. The one measured failure (run 50547730252)
 # logged no result text, so every error text below is invented.
@@ -433,6 +438,104 @@ case_parity() {
   finish "$name"
 }
 
+STEP_TITLE="State why Claude Code failed"
+
+# extract_run_block FILE STEP: prints the `run: |` block of the step named
+# STEP, with the indentation of the block's first non-empty line removed and a
+# trailing CR dropped. Exits 1 where FILE has no such step, the step has no
+# `run: |` line, or the block has no non-empty line.
+extract_run_block() {
+  awk -v step="$2" '
+    { sub(/\r$/, "") }
+    state == 0 {
+      if ($0 ~ /^[ \t]*- name:/) {
+        name = $0
+        sub(/^[ \t]*- name:[ \t]*/, "", name)
+        sub(/[ \t]+$/, "", name)
+        if (name == step) {
+          match($0, /^[ \t]*/)
+          stepindent = RLENGTH
+          state = 1
+        }
+      }
+      next
+    }
+    {
+      match($0, /^[ \t]*/)
+      indent = RLENGTH
+      filledline = ($0 ~ /[^ \t]/)
+    }
+    state == 1 {
+      if (filledline && indent <= stepindent) exit
+      if ($0 ~ /^[ \t]*run:[ \t]*\|[ \t]*$/) {
+        runindent = indent
+        state = 2
+      }
+      next
+    }
+    state == 2 {
+      if (!filledline) { print ""; next }
+      if (indent <= runindent) exit
+      if (bodyindent == 0) bodyindent = indent
+      line = $0
+      if (substr(line, 1, bodyindent) ~ /^[ \t]*$/) line = substr(line, bodyindent + 1)
+      filled++
+      print line
+    }
+    END { if (filled == 0) exit 1 }
+  ' "$1"
+}
+
+case_step_run_block() {
+  local name="run block of \"$STEP_TITLE\": empty RESULT_FILE reads \$RUNNER_TEMP/claude-execution-output.json, jq from /usr/bin or /bin"
+  local text="Invented error text: the step fallback was read"
+  local block temp
+  ERR=""
+  RC=0
+  LABEL=""
+  N=$((N + 1))
+  CASE="$WORK/case$N"
+  OUTF="$CASE/stdout"
+  block="$CASE/run-block.sh"
+  temp="$CASE/runner-temp"
+  if ! mkdir -p "$temp" "$CASE/bin"; then
+    setup_failed "$name" "mkdir"
+    return 0
+  fi
+  if [ ! -f "$WORKFLOW" ] || ! extract_run_block "$WORKFLOW" "$STEP_TITLE" > "$block" 2> /dev/null; then
+    fail "$name" "MISSING BEHAVIOUR: $WORKFLOW_NAME has no step \"$STEP_TITLE\" with a non-empty run: | block"
+    return 0
+  fi
+  if [ ! -x /usr/bin/jq ] && [ ! -x /bin/jq ]; then
+    echo "SKIP: $name (jq not in /usr/bin or /bin)"
+    return 0
+  fi
+  # A failing jq first on the PATH the step inherits: the step's PATH reset
+  # must bypass it. It marks that it ran with a builtin, needing no PATH.
+  if ! {
+    printf '#!/bin/sh\n: > "$0.ran"\nexit 7\n' > "$CASE/bin/jq" &&
+      chmod +x "$CASE/bin/jq" &&
+      "$REAL_JQ" -n --arg r "$text" '[{type: "system", subtype: "init"},
+        {type: "result", subtype: "success", is_error: true, result: $r}]' \
+        > "$temp/claude-execution-output.json"
+  }; then
+    setup_failed "$name" "stub or fixture"
+    return 0
+  fi
+  PATH="$CASE/bin:$PATH" STEP_NAME="$STEP" RESULT_FILE="" RUNNER_TEMP="$temp" \
+    /bin/bash --noprofile --norc -e -o pipefail "$block" > "$OUTF" 2> "$CASE/stderr"
+  RC=$?
+  if [ "$RC" -ne 0 ]; then
+    note "exited $RC: $(tail -n 3 "$CASE/stderr" | tr '\n' ' ')"
+  fi
+  expect_line "$HEADER"
+  expect_contains "$text"
+  if [ -e "$CASE/bin/jq.ran" ]; then
+    note "the jq first on the inherited PATH ran"
+  fi
+  finish "$name"
+}
+
 for VARIANT in script inline; do
   case_long_result
   case_auto_mode_denial
@@ -444,6 +547,7 @@ for VARIANT in script inline; do
   case_workflow_command
   case_extraction_fails
 done
+case_step_run_block
 case_parity
 
 echo "$PASSED passed, $FAILED failed"
