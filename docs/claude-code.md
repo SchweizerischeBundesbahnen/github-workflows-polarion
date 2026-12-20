@@ -78,6 +78,7 @@ jobs:
 - **Progress tracking**: `track_progress: true` — posts a sticky "Claude is working..." comment with live checklist
 - **CI access**: `additional_permissions: actions: read` — enables `mcp__github_ci__*` MCP tools so Claude can read CI logs when asked "@claude why did this fail?"
 - **Checkout depth**: `fetch-depth: 1` (shallow; the action fetches more if it needs to)
+- **Failure reason**: where `claude-code-action` fails, the step "State why Claude Code failed" states in the job log, under `=== Reason (Run Claude Code) ===`, why the action returned: the error text of a result that is a success with `is_error` true (withheld where a permission denial carries `auto_mode_unchecked` or the denials list is malformed), the first five `errors`, the API error status and the terminal reason, each text cut to 500 characters and printed as ASCII-escaped JSON, with the same bounds as the review workflow (see [`claude-code-review.md`](claude-code-review.md#configuration)). The step runs an inline copy of `.github/scripts/claude-result-reason.sh`, because this job has no checkout of this repository that the session could not have written to. `.github/scripts/tests/test_claude_result_reason.sh` runs its cases against the copy and fails where the copy and the script differ, so change both together
 
 ## Relationship to `reusable-claude-code-review.yml`
 

@@ -47,3 +47,81 @@ jobs:
           additional_permissions: |
             actions: read
           claude_args: --max-turns 30 --model opus --effort high
+      # States in the job log why the action returned an error result (#138):
+      # for a result that is a success with is_error true, the action itself
+      # logs only a fixed line. Runs only after the action step failed; the job
+      # stays red either way. The lines between the markers are a verbatim copy
+      # of .github/scripts/claude-result-reason.sh, whose header states what may
+      # reach this public log and how it is bounded;
+      # .github/scripts/tests/test_claude_result_reason.sh runs its cases against
+      # this copy too and fails where the two differ. The copy is inline because
+      # the session can write the workspace: a checkout before it would leave a
+      # script it could rewrite, and one after it would run git in a directory it
+      # prepared. RESULT_FILE goes through env, never into the script text. The
+      # PATH reset drops what the session may have put first on PATH, since the
+      # action's own re-prepend step is skipped on failure. The fallback is the
+      # action's fixed execution file path, safe here because this job has only
+      # one action step.
+      - name: State why Claude Code failed
+        if: failure() && steps.claude.outcome == 'failure'
+        shell: bash
+        env:
+          STEP_NAME: Run Claude Code
+          RESULT_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          [[ -n "$RESULT_FILE" ]] || RESULT_FILE="$RUNNER_TEMP/claude-execution-output.json"
+          # >>> claude-result-reason
+          set +e
+          step="${STEP_NAME:-the action step}"
+          # The last "result" message of the execution file; '{}' where the path is
+          # empty or the file is missing, empty or unreadable, or holds no such message.
+          result='{}'
+          if [[ -n "${RESULT_FILE:-}" && -f "$RESULT_FILE" ]]; then
+            result=$(jq -c 'map(select(.type == "result")) | last // {}' "$RESULT_FILE" 2>/dev/null) \
+              || result='{}'
+            [[ -n "$result" ]] || result='{}'
+          fi
+          echo "=== Reason ($step) ==="
+          if [[ "$result" == '{}' ]]; then
+            echo "No result message was read; the cause is in the log of the step \"$step\""
+          elif jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null 2>&1; then
+            # Its result may hold the session's final text, so no field is printed.
+            echo "The result is a success without result text; nothing to print"
+          else
+            reason_extracted=true
+            # shellcheck disable=SC2016
+            reason=$(jq -c 'def cut: tostring
+                  | if length > 500 then .[0:500] + "\u2026" else . end;
+                def bound: if type == "string" or type == "array" or type == "object"
+                  then cut else . end;
+                (.permission_denials
+                    | if type == "array"
+                      then any(.[]; type != "object" or .auto_mode_unchecked != null)
+                      else . != null end) as $assistant_text
+                | (.subtype == "success" and .is_error == true
+                    and (.result | type) == "string" and .result != "") as $text
+                | {result: (if $text and ($assistant_text | not)
+                     then .result | cut else null end),
+                   result_withheld: (if $text and $assistant_text
+                     then "permission_denials lists a denial with auto_mode_unchecked, or is malformed, so result may be the final assistant text"
+                     else null end),
+                   errors: (if (.errors | type) == "array"
+                     then .errors[0:5] | map(cut) else null end),
+                   api_error_status: (.api_error_status | bound),
+                   terminal_reason: (.terminal_reason | bound)}
+                | with_entries(select(.value != null and .value != "" and .value != []))' \
+              <<<"$result" 2>/dev/null) || reason_extracted=false
+            if [[ "$reason_extracted" != true || -z "$reason" ]]; then
+              echo "The reason could not be extracted from the result message"
+            elif [[ "$reason" == '{}' ]]; then
+              subtype=$(jq -a -c 'def cut: tostring
+                    | if length > 500 then .[0:500] + "\u2026" else . end;
+                  .subtype | if type == "string" or type == "array" or type == "object"
+                    then cut else . end' <<<"$result" 2>/dev/null) || subtype=''
+              echo "The result carries no error text (subtype: ${subtype:-unreadable})"
+            else
+              jq -a . <<<"$reason" 2>/dev/null || echo "The reason could not be printed"
+            fi
+          fi
+          # <<< claude-result-reason

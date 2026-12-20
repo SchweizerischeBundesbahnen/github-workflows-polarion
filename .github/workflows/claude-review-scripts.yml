@@ -6,11 +6,13 @@ on:
     paths:
       - .github/scripts/**
       - .github/workflows/reusable-claude-code-review.yml
+      - .github/workflows/reusable-claude.yml
       - .github/workflows/claude-review-scripts.yml
   pull_request:
     paths:
       - .github/scripts/**
       - .github/workflows/reusable-claude-code-review.yml
+      - .github/workflows/reusable-claude.yml
       - .github/workflows/claude-review-scripts.yml
 permissions: {}
 jobs:
