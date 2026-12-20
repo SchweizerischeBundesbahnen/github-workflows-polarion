@@ -9,8 +9,9 @@
 # the two marker lines of reusable-claude.yml, their indentation removed, under
 # `bash --noprofile --norc -eo pipefail`, the flags of that step's shell. The
 # next-to-last case runs that step's whole run: block, the PATH reset and the
-# RESULT_FILE fallback outside the markers included, under the step's own
-# shell line, with RESULT_FILE empty; where jq is in neither /usr/bin nor /bin
+# RESULT_FILE fallback outside the markers included, under
+# `/bin/bash --noprofile --norc -e -o pipefail`, the flags the step's shell
+# line carries, with RESULT_FILE empty; where jq is in neither /usr/bin nor /bin
 # it prints a SKIP line and counts as neither passed nor failed, so the
 # summary line, which prints no total, stays accurate. The last case checks
 # that the two marked bodies are the same text.

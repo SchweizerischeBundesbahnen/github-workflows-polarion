@@ -73,7 +73,9 @@ jobs:
       # same bounds, which is accepted because the session can already publish
       # text through its step summary and progress comment, and the action
       # itself points execution_file at that path (this job has only one action
-      # step to write it).
+      # step to write it). A forged record can also leave out
+      # permission_denials and so skip the withholding of result, with every
+      # printed string still cut to 500 characters.
       - name: State why Claude Code failed
         if: failure() && steps.claude.outcome == 'failure'
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}

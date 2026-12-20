@@ -17,9 +17,9 @@
 # It always exits 0, so that it can never skip the caller's ::error.
 #
 # Per the claude-agent-sdk version the pinned action requires: an error
-# subtype carries errors; subtype success carries result and may carry
-# api_error_status; both may carry terminal_reason, an enum such as
-# blocking_limit. result is printed only for subtype success with is_error
+# subtype carries errors, which the action also logs; subtype success carries
+# result and may carry api_error_status; both may carry terminal_reason, an
+# enum such as blocking_limit. result is printed only for subtype success with is_error
 # exactly true, the one case in which the SDK documents it as error text; any
 # other result carrying one, is_error absent included, may hold the session's
 # final text. Even then, where permission_denials lists a denial carrying
