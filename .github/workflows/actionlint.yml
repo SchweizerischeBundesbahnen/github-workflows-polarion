@@ -9,7 +9,7 @@ on:
 permissions: {}
 jobs:
   actionlint:
-    uses: ./.github/workflows/reusable-actionlint.yml
+    uses: $/.github/workflows/reusable-actionlint.yml
     permissions:
       checks: write
       contents: read

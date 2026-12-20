@@ -7,7 +7,7 @@ on:
 permissions: {}
 jobs:
   validate-openapi:
-    uses: ./.github/workflows/reusable-openapi-validation.yml
+    uses: $/.github/workflows/reusable-openapi-validation.yml
     permissions:
       contents: read
     with:
