@@ -58,18 +58,21 @@ jobs:
       # the session can write the workspace: a checkout before it would leave a
       # script it could rewrite, and one after it would run git in a directory it
       # prepared. RESULT_FILE goes through env, never into the script text. The
-      # PATH reset drops what the session may have put first on PATH, since the
-      # action's own re-prepend step is skipped on failure. The fallback is the
-      # action's fixed execution file path, safe here because this job has only
-      # one action step.
+      # action restores GITHUB_ENV and GITHUB_PATH after the session (its
+      # documented session guard), so the session cannot set this step's
+      # environment through them; the absolute interpreter and the PATH reset
+      # keep the step off directories outside /usr/bin and /bin, such as
+      # /usr/local/bin, which a session holding sudo could write. The fallback
+      # is the action's fixed execution file path, safe here because this job
+      # has only one action step.
       - name: State why Claude Code failed
         if: failure() && steps.claude.outcome == 'failure'
-        shell: bash
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         env:
           STEP_NAME: Run Claude Code
           RESULT_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
-          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          PATH=/usr/bin:/bin
           [[ -n "$RESULT_FILE" ]] || RESULT_FILE="$RUNNER_TEMP/claude-execution-output.json"
           # >>> claude-result-reason
           set +e
@@ -78,14 +81,14 @@ jobs:
           # empty or the file is missing, empty or unreadable, or holds no such message.
           result='{}'
           if [[ -n "${RESULT_FILE:-}" && -f "$RESULT_FILE" ]]; then
-            result=$(jq -c 'map(select(.type == "result")) | last // {}' "$RESULT_FILE" 2>/dev/null) \
+            result=$(jq -c 'map(select(.type == "result")) | last // {}' "$RESULT_FILE") \
               || result='{}'
             [[ -n "$result" ]] || result='{}'
           fi
           echo "=== Reason ($step) ==="
           if [[ "$result" == '{}' ]]; then
             echo "No result message was read; the cause is in the log of the step \"$step\""
-          elif jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null 2>&1; then
+          elif jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
             # Its result may hold the session's final text, so no field is printed.
             echo "The result is a success without result text; nothing to print"
           else
@@ -111,17 +114,17 @@ jobs:
                    api_error_status: (.api_error_status | bound),
                    terminal_reason: (.terminal_reason | bound)}
                 | with_entries(select(.value != null and .value != "" and .value != []))' \
-              <<<"$result" 2>/dev/null) || reason_extracted=false
-            if [[ "$reason_extracted" != true || -z "$reason" ]]; then
+              <<<"$result") || reason_extracted=false
+            if [[ "$reason_extracted" != true ]]; then
               echo "The reason could not be extracted from the result message"
             elif [[ "$reason" == '{}' ]]; then
               subtype=$(jq -a -c 'def cut: tostring
                     | if length > 500 then .[0:500] + "\u2026" else . end;
                   .subtype | if type == "string" or type == "array" or type == "object"
-                    then cut else . end' <<<"$result" 2>/dev/null) || subtype=''
+                    then cut else . end' <<<"$result") || subtype=''
               echo "The result carries no error text (subtype: ${subtype:-unreadable})"
             else
-              jq -a . <<<"$reason" 2>/dev/null || echo "The reason could not be printed"
+              jq -a . <<<"$reason" || echo "The reason could not be printed"
             fi
           fi
           # <<< claude-result-reason

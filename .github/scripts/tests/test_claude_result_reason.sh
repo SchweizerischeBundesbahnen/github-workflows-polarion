@@ -7,7 +7,7 @@
 # Every case runs twice: [script] runs the script with `bash <path>`, as the
 # review workflow does; [inline] runs the lines between the two marker lines
 # of reusable-claude.yml, their indentation removed, under
-# `bash --noprofile --norc -eo pipefail`, as a `shell: bash` step does. The
+# `bash --noprofile --norc -eo pipefail`, the flags of that step's shell. The
 # last case checks that the two marked bodies are the same text.
 #
 # The fixtures are synthetic. The one measured failure (run 50547730252)

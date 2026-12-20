@@ -49,14 +49,14 @@ step="${STEP_NAME:-the action step}"
 # empty or the file is missing, empty or unreadable, or holds no such message.
 result='{}'
 if [[ -n "${RESULT_FILE:-}" && -f "$RESULT_FILE" ]]; then
-  result=$(jq -c 'map(select(.type == "result")) | last // {}' "$RESULT_FILE" 2>/dev/null) \
+  result=$(jq -c 'map(select(.type == "result")) | last // {}' "$RESULT_FILE") \
     || result='{}'
   [[ -n "$result" ]] || result='{}'
 fi
 echo "=== Reason ($step) ==="
 if [[ "$result" == '{}' ]]; then
   echo "No result message was read; the cause is in the log of the step \"$step\""
-elif jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null 2>&1; then
+elif jq -e '.subtype == "success" and .is_error == false' <<<"$result" >/dev/null; then
   # Its result may hold the session's final text, so no field is printed.
   echo "The result is a success without result text; nothing to print"
 else
@@ -82,17 +82,17 @@ else
          api_error_status: (.api_error_status | bound),
          terminal_reason: (.terminal_reason | bound)}
       | with_entries(select(.value != null and .value != "" and .value != []))' \
-    <<<"$result" 2>/dev/null) || reason_extracted=false
-  if [[ "$reason_extracted" != true || -z "$reason" ]]; then
+    <<<"$result") || reason_extracted=false
+  if [[ "$reason_extracted" != true ]]; then
     echo "The reason could not be extracted from the result message"
   elif [[ "$reason" == '{}' ]]; then
     subtype=$(jq -a -c 'def cut: tostring
           | if length > 500 then .[0:500] + "\u2026" else . end;
         .subtype | if type == "string" or type == "array" or type == "object"
-          then cut else . end' <<<"$result" 2>/dev/null) || subtype=''
+          then cut else . end' <<<"$result") || subtype=''
     echo "The result carries no error text (subtype: ${subtype:-unreadable})"
   else
-    jq -a . <<<"$reason" 2>/dev/null || echo "The reason could not be printed"
+    jq -a . <<<"$reason" || echo "The reason could not be printed"
   fi
 fi
 # <<< claude-result-reason
