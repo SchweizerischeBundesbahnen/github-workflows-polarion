@@ -41,6 +41,13 @@ repos:
     rev: v1.17.0
     hooks:
       - id: actionlint
+  # The Claude review scripts and their tests; claude-review-scripts.yml runs
+  # the same check in CI.
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.12.0.1
+    hooks:
+      - id: shellcheck
+        files: ^\.github/scripts/.*\.sh$
   - repo: local
     hooks:
       - id: claude-tool-list-parity
@@ -49,3 +56,9 @@ repos:
         language: python
         additional_dependencies: [pyyaml==6.0.5]
         files: ^\.github/workflows/.*\.ya?ml$
+      - id: claude-review-script-tests
+        name: Test the Claude review scripts
+        entry: bash -c 'failed=0; for t in .github/scripts/tests/test_*.sh; do bash "$t" || failed=1; done; exit "$failed"'
+        language: system
+        files: ^\.github/scripts/
+        pass_filenames: false

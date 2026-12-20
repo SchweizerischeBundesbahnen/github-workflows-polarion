@@ -19,7 +19,7 @@ This repository contains **GitHub Actions workflows (reusable and caller/CI)** a
 |----------|-------------|
 | `reusable-actionlint.yml` | GitHub Actions workflow validation using actionlint |
 | `reusable-claude.yml` | On-demand Claude Code assistant triggered by `@claude` mentions in issues, PRs, and reviews |
-| `reusable-claude-code-review.yml` | AI-powered code review using Claude Code |
+| `reusable-claude-code-review.yml` | AI-powered code review using Claude Code, with a loss check on rewritten prose; `review_engine: code-review` pilots the bundled `/code-review` ([details](docs/claude-code-review.md)) |
 | `reusable-add-issue-to-project.yml` | Automatically add new issues to a GitHub project board |
 | `reusable-pr.yml` | PR checks with conventional commit validation |
 | `reusable-openapi-validation.yml` | OpenAPI spec validation using Redocly CLI |
@@ -39,6 +39,10 @@ jobs:
     uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-claude-code-review.yml@main
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    # Optional: review_engine: code-review pilots /code-review; the default,
+    # legacy, changes only after the pilot reports (docs/claude-code-review.md).
+    # with:
+    #   review_engine: legacy
 ```
 
 ```yaml

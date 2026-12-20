@@ -38,7 +38,7 @@ This repository contains **GitHub Actions workflows (reusable and caller/CI)** a
 
 ## Review Architecture
 
-- Claude Code Review (`reusable-claude-code-review.yml`) runs on `pull_request` events — reviews code and triages previous review threads (from Claude, bot reviewers, and human reviewers)
+- Claude Code Review (`reusable-claude-code-review.yml`) runs on `pull_request` events — classifies every review thread and review in a shell step, runs a loss check on rewritten prose and comments where the diff removes such lines, finds new issues either in its own review prompt (`review_engine: legacy`, the default) or through the bundled `/code-review` (`review_engine: code-review`, in pilot), and triages previous review threads (from Claude, bot reviewers, and human reviewers). Its scripts live in `.github/scripts/`, are read from the workflow's own commit, and every write to the pull request goes through the `claude-review-gh.sh` wrapper (see `docs/claude-code-review.md`)
 - Claude Code (`reusable-claude.yml`) runs on `issue_comment`, `pull_request_review_comment`, `pull_request_review`, and `issues` events — invokes `claude-code-action` when a human mentions `@claude` (all bot actors excluded via `sender.type != 'Bot'`)
 
 ### Known Limitation: `pull_request_review` trigger and OAuth
@@ -49,7 +49,7 @@ This repository contains **GitHub Actions workflows (reusable and caller/CI)** a
 
 `claude-code-action` requires the triggering caller workflow file, **and every reusable workflow it calls through `./.github/workflows/`**, to be identical to its version on the default branch. Where one differs, the OIDC token exchange returns a workflow-validation error, the action logs `Workflow validation failed`, throws `WorkflowValidationSkipError` — which its retry wrapper excludes from retry — and the step exits 0 without running Claude. Measured on PR #124 (run `42473053905`), which changed only `reusable-claude-code-review.yml` and received no review; the guard covered the caller alone when PR #88 was measured in August 2026, so it has widened since.
 
-So a change to `claude-code-review.yml` or `reusable-claude-code-review.yml` cannot be reviewed by Claude on its own branch and only takes effect once merged. The verdict step detects the skip by the action's empty `conclusion` output — the output naming the cause is not declared in the action's `action.yml` — and emits a `No Claude review` warning instead of a silent green check; the check stays green, so read the warning, not the colour. This skip is the only green run without a review: a successful run that posted no review body since it started is red.
+So a change to `claude-code-review.yml` or `reusable-claude-code-review.yml` cannot be reviewed by Claude on its own branch, and its Claude steps take effect only once merged. Its shell steps do run there: the `./` call runs the branch's version, so the pull request's own review run executes validation, classification, installation, loss-check preparation and the verdict against the real API with every action step skipped — read that run's log to check them before merging. The verdict step detects the skip by the action's empty `conclusion` output — the output naming the cause is not declared in the action's `action.yml` — and emits a `No Claude review` warning instead of a silent green check; the check stays green, so read the warning, not the colour. This skip is the only green run without a review: a successful run that posted no review body since it started is red.
 
 ## Pre-commit
 
