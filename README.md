@@ -119,9 +119,17 @@ jobs:
 
 ```yaml
 # Release tags without the `v` prefix — set in committed files, never by an input:
+# Replace both placeholders in angle brackets with the values of your project.
 #   release-please-config.json:
-#     {"release-type": "simple", "include-v-in-tag": false, "packages": {".": {}}}
-#   .release-please-manifest.json, holding the last released version: {".": "1.2.3"}
+#     {
+#       "release-type": "<your release type>",
+#       "include-v-in-tag": false,
+#       "include-component-in-tag": false,
+#       "packages": {".": {}}
+#     }
+#   .release-please-manifest.json:
+#     {".": "<last released version>"}
+# Without "include-component-in-tag": false, some release types put the component name into the tag.
 # Without the manifest, release-please stops with "Missing required manifest versions".
 jobs:
   release-please:
