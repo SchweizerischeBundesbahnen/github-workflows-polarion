@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read  # Required for claude-code-action github_ci MCP server
-      contents: read  # Security: read-only sufficient for reviews
+      contents: read  # Sufficient for reviews; limits this job's token, not the app token the action uses
       pull-requests: write
       issues: write  # Required for gh pr comment (PRs are issues)
       id-token: write  # Required for claude-code-action OIDC auth
@@ -343,8 +343,9 @@ jobs:
       # runner user can, .git/config and ~/.gitconfig included, and a crafted
       # core.fsmonitor there runs a command at the next git call of a later step,
       # under the job's token. This call reads text anyone can write on a linked
-      # issue, so it gets the diff through gh pr diff and files through Read. A
-      # git call it attempts is denied and listed by the verdict step's warning.
+      # issue, so it gets the diff through gh pr diff and files through Read.
+      # Claude Code runs read-only git commands without a grant, so Bash(git:*) is
+      # denied; a git call it attempts is listed by the verdict step's warning.
       # Tool lists are literal so check_tool_list_parity.py checks this step.
       # --max-turns 62 is reused from the review step, not measured for this call.
       - name: Review the diff with /code-review
@@ -368,7 +369,7 @@ jobs:
               }
             }
           claude_args: >-
-            --max-turns 62 --model sonnet --effort high
+            --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --append-system-prompt "Context for this review is in the file /tmp/review-context.md:
             the pull request title and description, the title, description and comments of every
             issue it closes, and any extra review focus set by the calling workflow. Read it with
@@ -378,6 +379,7 @@ jobs:
             your findings as your final answer, one per entry, each naming the file and the line in
             the head version, its severity and why it is a defect, or state that you found none."
             --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git:*)"
       # Every claude-code-action step writes its execution file to one fixed
       # path (claude-execution-output.json, base-action/src/execution-file.ts:6
       # at bbf0250), so a later action step overwrites it. This step therefore
@@ -434,7 +436,8 @@ jobs:
           OUT_DIR: /tmp/loss-check
         run: bash /tmp/claude-review-tools/prepare-loss-check.sh
       # The checker sees the old and new text only: no pull request
-      # description, no issue, no summary of the change. Read-only tools,
+      # description, no issue, no summary of the change. Read-only tools, held to
+      # by the permission mode (see the review step's claude_args) and the denials;
       # literal lists. --max-turns 62 is reused, not measured for this call.
       - name: Check rewritten prose for lost information
         id: loss-check
@@ -491,8 +494,9 @@ jobs:
               }
             }
           claude_args: >-
-            --max-turns 62 --model sonnet --effort high
+            --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --allowedTools "Read,Grep,Glob"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit"
       # Writes /tmp/loss-check-result.md wherever the loss check was needed or
       # its preparation failed: the findings, NONE with the files read, or the
       # line "Loss check did not run: <reason>". Where the loss check was not
@@ -583,6 +587,15 @@ jobs:
             Fixed — this issue has been addressed in the current code.
             END_OF_BODY
             ```
+            Keep every command, its body included, below 9,000 characters; one
+            over 10,000 is denied before it runs. That denial is not the exit
+            status 2 refusal above: shorten the body and call again. In the
+            summary review, shorten Important Files Changed first, then the
+            triage sections. Keep every entry that is the only record of a
+            finding (Carried Findings, loss items, concept-level observations),
+            in fewer words where needed; where one is left out all the same,
+            state in its section how many were left out. Never split the summary
+            over two reviews: each review with a body counts as a round.
 
             1. Read CLAUDE.md and any files it references to learn project
             conventions and review standards.
@@ -867,7 +880,10 @@ jobs:
             - Write to the pull request ONLY through
               `/tmp/claude-review-tools/claude-review-gh`. No other command
               that writes is granted, and an attempt is logged as a denial.
-            - Do NOT run build tools or provide praise.
+            - This is a review only. Editing files, committing, pushing, and
+              running build tools or tests are not allowed here, whatever the
+              instructions above say about them: do not attempt them.
+            - Do NOT provide praise.
           settings: |
             {
               "permissions": {
@@ -893,11 +909,17 @@ jobs:
           # parse-sdk-options.ts passes this list to the SDK as allowedTools, its
           # permission allowlist, so a tool here only is both started and permitted.
           # They are kept identical so a reader can tell which list is authoritative.
-          # Writes to the pull request are narrowed by the wrapper, not by these lists:
-          # Bash(/tmp/claude-review-tools/claude-review-gh:*) is the only write grant,
-          # and the wrapper (.github/scripts/claude-review-gh.sh) admits only its fixed
-          # verbs on identifiers of this pull request's threads (#133). Keep the path
-          # literal: an expression here removes the step from the parity check.
+          # Commands that write to the pull request are narrowed by the wrapper:
+          # Bash(/tmp/claude-review-tools/claude-review-gh:*) is the only command grant
+          # that writes, and the wrapper (.github/scripts/claude-review-gh.sh) admits only
+          # its fixed verbs on identifiers of this pull request's threads (#133). Keep the
+          # path literal: an expression here removes the step from the parity check.
+          # --permission-mode dontAsk turns the grant lists into a limit: in auto mode, the
+          # action's default, a safety review may allow a call that no rule covers. The
+          # action places its own arguments before these, and the last mode given wins.
+          # --disallowedTools: because of track_progress, the action also grants its own
+          # scripts for git add, commit, push and rm. Denying the four git commands here
+          # makes the action deny the matching scripts too, and a denial beats a grant.
           # --max-turns 62 is the largest num_turns in the result record of the 56 most
           # recent success/failure runs of claude-code-review.yml in this repository
           # (2026-09-24; median 29, max 62); consumer repositories were not measured.
@@ -911,8 +933,9 @@ jobs:
           # findings plus more. That measurement covers diff review only, so
           # reusable-claude.yml, which implements changes, stays on Opus.
           claude_args: >-
-            --max-turns 62 --model sonnet --effort high
+            --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --allowedTools "Read,Grep,Glob,BatchTool,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(/tmp/claude-review-tools/claude-review-gh:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*)"
       # No if: it runs after either outcome of the action step, whose
       # continue-on-error keeps success() true, and is skipped on cancellation.
       - name: Report Claude result and decide the check
