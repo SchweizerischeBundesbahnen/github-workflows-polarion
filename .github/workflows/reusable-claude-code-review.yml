@@ -348,8 +348,9 @@ jobs:
       # issue, so it gets the diff through gh pr diff and files through Read.
       # Claude Code runs read-only git commands without a grant, so Bash(git:*) is
       # denied; a git call it attempts is listed by the verdict step's warning.
-      # That rule, Bash(ps:*) and the Read rules also deny the stored copies of the
-      # run's tokens; the comment on the review step's claude_args says where.
+      # That rule, Bash(ps:*), Bash(pgrep:*) and the Read rules also deny the stored
+      # copies of the run's tokens; the comment on the review step's claude_args
+      # says where.
       # Tool lists are literal so check_tool_list_parity.py checks this step.
       # --max-turns 62 is reused from the review step, not measured for this call.
       - name: Review the diff with /code-review
@@ -383,7 +384,7 @@ jobs:
             your findings as your final answer, one per entry, each naming the file and the line in
             the head version, its severity and why it is a defect, or state that you found none."
             --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
-            --disallowedTools "Edit,Write,NotebookEdit,Bash(git:*),Bash(ps:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git:*),Bash(ps:*),Bash(pgrep:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
       # Every claude-code-action step writes its execution file to one fixed
       # path (claude-execution-output.json, base-action/src/execution-file.ts:6
       # at bbf0250), so a later action step overwrites it. This step therefore
@@ -933,11 +934,13 @@ jobs:
           # --disallowedTools: because of track_progress, the action also grants its own
           # scripts for git add, commit, push and rm. Denying the four git commands here
           # makes the action deny the matching scripts too, and a denial beats a grant.
-          # Bash(git:*), Bash(ps:*) and the Read rules deny the stored copies of the run's
-          # tokens: the action writes its token into the URL of the remote origin and passes
-          # tokens to its MCP servers in an argument of the Claude process, and checkout's
-          # git-credentials file holds the job token until the job ends. This narrows the
-          # routes and does not close them all; docs/claude-code-review.md states the limit.
+          # Bash(git:*), Bash(ps:*), Bash(pgrep:*) and the Read rules deny the stored copies
+          # of the run's tokens. The action writes its token into the URL of the remote
+          # origin and passes tokens to its MCP servers in an argument of the Claude process,
+          # and checkout's git-credentials file in the runner's temporary directory holds the
+          # job token until the job ends. Not the whole directory: download_job_log saves the
+          # logs there that the review reads. This narrows the routes and does not close them
+          # all; docs/claude-code-review.md states the limit.
           # --max-turns 62 is the largest num_turns in the result record of the 56 most
           # recent success/failure runs of claude-code-review.yml in this repository
           # (2026-09-24; median 29, max 62); consumer repositories were not measured.
@@ -953,7 +956,7 @@ jobs:
           claude_args: >-
             --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --allowedTools "Read,Grep,Glob,BatchTool,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(/tmp/claude-review-tools/claude-review-gh:*)"
-            --disallowedTools "Edit,Write,NotebookEdit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*),Bash(git:*),Bash(ps:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*),Bash(git:*),Bash(ps:*),Bash(pgrep:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
       # No if: it runs after either outcome of the action step, whose
       # continue-on-error keeps success() true, and is skipped on cancellation.
       - name: Report Claude result and decide the check

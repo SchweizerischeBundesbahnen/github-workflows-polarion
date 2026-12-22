@@ -364,7 +364,10 @@ check_credential_refused() {
 case_refuses_body_with_credential() {
   check_credential_refused 'legacy GitHub token' "ghs_$(letters 36)" || return 1
   check_credential_refused 'current GitHub token' "ghs_123456_$(jwt 17 200 200)" || return 1
+  check_credential_refused 'current GitHub token with a long application id' \
+    "ghs_123456789012_$(jwt 17 200 200)" || return 1
   check_credential_refused 'Claude token' "sk-ant-oat01-$(letters 40)" || return 1
+  check_credential_refused 'Claude API key' "sk-ant-api03-$(letters 40)" || return 1
   check_credential_refused 'basic value' "AUTHORIZATION: basic $(basic_value "ghs_$(letters 36)")" || return 1
   check_credential_refused 'wrapped basic value' \
     "$(basic_value "ghs_123456_$(jwt 17 200 200)" | fold -w 76)" || return 1
@@ -406,7 +409,7 @@ case_refuses_credential_beside_odd_bytes() {
 }
 
 case_credential_length_boundary() {
-  for prefix in ghs_ sk-ant- "$(basic_value '')"; do
+  for prefix in ghs_ sk-ant-oat01- "$(basic_value '')"; do
     check_body_unchanged "$prefix$(letters 29)" ||
       { detail="29 characters after $prefix: $detail"; return 1; }
     check_credential_refused "30 characters after $prefix" "$prefix$(letters 30)" || return 1
@@ -452,12 +455,16 @@ case_body_discussing_credentials_unchanged() {
 The prefixes `ghs_`, `ghs\_`, `sk-ant-`, `sk-ant-oat01-` and `eC1hY2Nlc3MtdG9rZW46`.
 The formats `ghs_APPID_JWT` and `ghs\_APPID\_JWT`, and `eyJ` as the start of a JWT.
 Elided: `ghs_12345_eyJ...`, `ghs_123456_eyJhbGciOiJSUzI1NiJ9...`, `eyJhbGciOiJSUzI1NiJ9.eyJ...`.
+Elided after a whole JWT header: `ghs_123456_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...`.
 Patterns: `ghs_[A-Za-z0-9]{36}\b` and `/sk-ant-[A-Za-z0-9_-]{20,}/g`.
-(ghs_|sk-ant-)[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}
+ghs_[A-Za-z0-9]{30}|sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}
 The URL `https://x-access-token:${githubToken}@github.com/octo-org/octo-repo.git`.
 Redacted: `[REDACTED_GITHUB_TOKEN]` and `AUTHORIZATION: basic ***`.
 The commit 0123456789abcdef0123456789abcdef01234567 and the thread PRRT_kwDOABCDEF4ABCDEFGHIJKLMNOP.
 | docs/task-ant-migration/build-properties.example.xml | moved |
+| docs/task-ant-migration-guide-for-polarion-extensions.md | added |
+| docs/task-ant-migration-guide-for-maintainers-of-polarion-extensions.md | added |
+The test `test_container_weighs_less_than_the_configured_maximum` fails.
 TEXT
   check_body_unchanged "$(cat "$WORK/discussion")"
 }

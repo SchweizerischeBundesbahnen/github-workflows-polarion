@@ -63,13 +63,17 @@ re_number='^[1-9][0-9]*$'
 re_digits='^[0-9]+$'
 re_node='^[A-Za-z0-9_=-]+$'
 re_nonblank='[^[:space:]]'
-# Text shaped like a credential of the run: a GitHub installation token (the
-# app token and the job token) or a Claude token; the JWT inside a GitHub
-# token, whatever precedes it; the job token as actions/checkout stores it,
-# "x-access-token:<token>" in base64. The minimum lengths tell a token from a
-# prefix or a pattern that a review names; no exact length is assumed, since
-# token formats change.
-re_credential='(ghs_|sk-ant-)[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}'
+# Text shaped like a credential of the run, in this order: a GitHub installation
+# token (the app token and the job token) of the legacy format, which is
+# alphanumeric after its prefix; a Claude token, such as sk-ant-oat01-...; a
+# JWT, whatever precedes it, which covers the current GitHub format
+# ghs_APPID_JWT; the job token as actions/checkout stores it,
+# "x-access-token:<token>" in base64. What must follow a prefix tells a token
+# from a prefix or a pattern that a review names, and from most names that hold
+# a prefix inside a word, such as "weighs_less_than". No left boundary: a token
+# glued to a letter is still a token. The lengths are minimums, since token
+# formats change.
+re_credential='ghs_[A-Za-z0-9]{30}|sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}'
 
 [[ $REPO =~ $re_repo ]] || die "configured REPO is not owner/name: $REPO"
 case $REPO in
