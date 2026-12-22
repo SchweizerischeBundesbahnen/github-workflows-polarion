@@ -72,6 +72,7 @@ jobs:
 
 ```yaml
 jobs:
+  # The GitHub App has to be installed on the calling repository.
   add-to-project:
     uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-add-issue-to-project.yml@main
     secrets:

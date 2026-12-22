@@ -22,7 +22,10 @@ jobs:
         with:
           client-id: ${{ secrets.POLARION_GITHUB_APP_ID }}
           private-key: ${{ secrets.POLARION_GITHUB_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
+          # No `owner`: the token then covers the calling repository only, so the
+          # app has to be installed on that repository.
+          permission-issues: read
+          permission-organization-projects: write
       - uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05  # v2
         with:
           project-url: https://github.com/orgs/${{ github.repository_owner }}/projects/${{ inputs.project-number }}
