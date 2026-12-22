@@ -293,14 +293,9 @@ case_refuses_unknown_verb() {
     run_wrapper /dev/null "$verb" 2002
     expect_refused "verb $verb" || return 1
   done
-  return 0
-}
-
-# copilot-status is gone: the round's token cannot read check runs, and no
-# granted tool can wait between polls.
-case_refuses_copilot_status() {
   run_wrapper /dev/null copilot-status
-  expect_refused 'copilot-status'
+  expect_refused 'copilot-status' || return 1
+  return 0
 }
 
 case_refuses_no_verb() {
@@ -400,7 +395,6 @@ if begin_case minimize_refuses_human_node_id; then case_minimize_refuses_human_n
 if begin_case minimize_refuses_null_node_id; then case_minimize_refuses_null_node_id; end_case $?; fi
 if begin_case refuses_extra_arguments; then case_refuses_extra_arguments; end_case $?; fi
 if begin_case refuses_unknown_verb; then case_refuses_unknown_verb; end_case $?; fi
-if begin_case refuses_copilot_status; then case_refuses_copilot_status; end_case $?; fi
 if begin_case refuses_no_verb; then case_refuses_no_verb; end_case $?; fi
 if begin_case refuses_empty_body; then case_refuses_empty_body; end_case $?; fi
 if begin_case refuses_conf_missing_repo; then case_refuses_conf_missing_repo; end_case $?; fi
