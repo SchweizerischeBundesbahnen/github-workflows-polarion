@@ -348,6 +348,8 @@ jobs:
       # issue, so it gets the diff through gh pr diff and files through Read.
       # Claude Code runs read-only git commands without a grant, so Bash(git:*) is
       # denied; a git call it attempts is listed by the verdict step's warning.
+      # That rule, Bash(ps:*) and the Read rules also deny the stored copies of the
+      # run's tokens; the comment on the review step's claude_args says where.
       # Tool lists are literal so check_tool_list_parity.py checks this step.
       # --max-turns 62 is reused from the review step, not measured for this call.
       - name: Review the diff with /code-review
@@ -381,7 +383,7 @@ jobs:
             your findings as your final answer, one per entry, each naming the file and the line in
             the head version, its severity and why it is a defect, or state that you found none."
             --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
-            --disallowedTools "Edit,Write,NotebookEdit,Bash(git:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git:*),Bash(ps:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
       # Every claude-code-action step writes its execution file to one fixed
       # path (claude-execution-output.json, base-action/src/execution-file.ts:6
       # at bbf0250), so a later action step overwrites it. This step therefore
@@ -440,7 +442,9 @@ jobs:
       # The checker sees the old and new text only: no pull request
       # description, no issue, no summary of the change. Read-only tools, held to
       # by the permission mode (see the review step's claude_args) and the denials;
-      # literal lists. --max-turns 62 is reused, not measured for this call.
+      # literal lists. The Read denials cover the stored copies of the run's tokens,
+      # as in the review step; without Bash, no command rule is needed.
+      # --max-turns 62 is reused, not measured for this call.
       - name: Check rewritten prose for lost information
         id: loss-check
         if: steps.prepare-loss-check.outputs.needed == 'true'
@@ -498,7 +502,7 @@ jobs:
           claude_args: >-
             --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --allowedTools "Read,Grep,Glob"
-            --disallowedTools "Bash,Edit,Write,NotebookEdit"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
       # Writes /tmp/loss-check-result.md wherever the loss check was needed or
       # its preparation failed: the findings, NONE with the files read, or the
       # line "Loss check did not run: <reason>". Where the loss check was not
@@ -565,7 +569,8 @@ jobs:
             EXTRA REVIEW FOCUS: ${{ inputs.extra_focus }}
 
             The PR branch is already checked out. Use Read/Grep/Glob to
-            search the codebase for context.
+            search the codebase for context. Every `git` command is denied;
+            use `gh pr diff`, `Read`, `Grep` and `Glob` instead.
 
             WRITES. Every reply, thread resolution, comment minimization and
             the summary review go through ONE command,
@@ -582,6 +587,9 @@ jobs:
             (reply and resolve: claude, bot and human threads; minimize:
             claude and bot threads) and refuses anything else with exit
             status 2. A refusal is final: do not retry it in another way.
+            One exception: where it refused a body for text shaped like a
+            credential, take that text out and call again; never re-encode
+            or split it.
             Pass every body as a quoted heredoc, so that the shell interprets
             no character of it:
             ```
@@ -916,14 +924,20 @@ jobs:
           # Commands that write to the pull request are narrowed by the wrapper:
           # Bash(/tmp/claude-review-tools/claude-review-gh:*) is the only command grant
           # that writes, and the wrapper (.github/scripts/claude-review-gh.sh) admits only
-          # its fixed verbs on identifiers of this pull request's threads (#133). Keep the
-          # path literal: an expression here removes the step from the parity check.
+          # its fixed verbs on identifiers of this pull request's threads (#133), and no
+          # body that holds text shaped like a credential of the run. Keep the path
+          # literal: an expression here removes the step from the parity check.
           # --permission-mode dontAsk turns the grant lists into a limit: in auto mode, the
           # action's default, a safety review may allow a call that no rule covers. The
           # action places its own arguments before these, and the last mode given wins.
           # --disallowedTools: because of track_progress, the action also grants its own
           # scripts for git add, commit, push and rm. Denying the four git commands here
           # makes the action deny the matching scripts too, and a denial beats a grant.
+          # Bash(git:*), Bash(ps:*) and the Read rules deny the stored copies of the run's
+          # tokens: the action writes its token into the URL of the remote origin and passes
+          # tokens to its MCP servers in an argument of the Claude process, and checkout's
+          # git-credentials file holds the job token until the job ends. This narrows the
+          # routes and does not close them all; docs/claude-code-review.md states the limit.
           # --max-turns 62 is the largest num_turns in the result record of the 56 most
           # recent success/failure runs of claude-code-review.yml in this repository
           # (2026-09-24; median 29, max 62); consumer repositories were not measured.
@@ -939,7 +953,7 @@ jobs:
           claude_args: >-
             --max-turns 62 --model sonnet --effort high --permission-mode dontAsk
             --allowedTools "Read,Grep,Glob,BatchTool,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(/tmp/claude-review-tools/claude-review-gh:*)"
-            --disallowedTools "Edit,Write,NotebookEdit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*),Bash(git:*),Bash(ps:*),Read(./.git/**),Read(//**/git-credentials-*.config),Read(//proc/**)"
       # No if: it runs after either outcome of the action step, whose
       # continue-on-error keeps success() true, and is skipped on cancellation.
       - name: Report Claude result and decide the check
