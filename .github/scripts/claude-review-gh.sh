@@ -66,8 +66,8 @@ re_nonblank='[^[:space:]]'
 # Text shaped like a credential of the run, in this order: a GitHub installation
 # token (the app token and the job token) of the legacy format, which is
 # alphanumeric after its prefix; a Claude token, such as sk-ant-oat01-...; a
-# JWT, whatever precedes it, which covers the current GitHub format
-# ghs_APPID_JWT; the job token as actions/checkout stores it,
+# JWT with all three parts, whatever precedes it, which covers the current
+# GitHub format ghs_APPID_JWT; the job token as actions/checkout stores it,
 # "x-access-token:<token>" in base64. What must follow a prefix tells a token
 # from a prefix or a pattern that a review names, and from most names that hold
 # a prefix inside a word, such as "weighs_less_than". No left boundary: a token

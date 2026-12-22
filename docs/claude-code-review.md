@@ -370,7 +370,7 @@ Fixed — this issue has been addressed in the current code.
 END_OF_BODY
 ```
 
-The wrapper also refuses a `reply` or `review` body that holds text shaped like a credential of the run: a GitHub installation token, a Claude token, a JWT, or the base64 value in which `actions/checkout` stores the job token. It posts nothing and does not repeat the text in its message. The check asks for a minimum number of characters after the opening of a token. A prefix alone, a pattern, or a token cut to fewer characters than that is not refused; a made-up token that reaches the minimum is, and so is a long name that happens to have the same shape. See [Credentials of the run](#credentials-of-the-run).
+The wrapper also refuses a `reply` or `review` body that holds text shaped like a credential of the run: a GitHub installation token, a Claude token, a JWT, or the base64 value in which `actions/checkout` stores the job token. It posts nothing and does not repeat the text in its message. The check asks for a minimum number of characters after the opening of a token. A prefix alone, a pattern, or a token cut to fewer characters than that is not refused; a made-up token that reaches the minimum is, and so is a long name that happens to have the same shape. A token of the current GitHub format, `ghs_APPID_JWT`, is recognised by its JWT, so it is refused only where all three parts of the JWT are present; without its signature it is of no use. See [Credentials of the run](#credentials-of-the-run).
 
 The other two Claude calls hold these grants and post nothing:
 
@@ -394,7 +394,7 @@ While a Claude call runs, the job holds the token of the Claude GitHub App, the 
 | Channel or copy | What stops a credential |
 |-----------------|-------------------------|
 | `reply` and `review` | The wrapper refuses the body |
-| Inline comments and the progress comment | The action's own redaction, which does not know the base64 form or a token written with Markdown backslash escapes |
+| Inline comments and the progress comment | The action's own redaction, which misses some forms, among them the base64 form and a token written with Markdown backslash escapes |
 | Stored copies: `.git/config` (app token, in the URL of `origin`); the `git-credentials-*.config` file of `actions/checkout` in the runner's temporary directory (job token, in base64); `/proc`; and the arguments of the Claude process | Deny rules: every call denies reading `.git`, that file and `/proc`; the two calls that have `Bash` also deny `git`, `ps` and `pgrep` |
 
 These controls narrow the routes and do not isolate the credentials. The tokens stay in the environment of the Claude process, a recursive `grep` over the checkout still reads `.git/config`, and a copy that is encoded or split passes every text check.
