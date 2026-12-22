@@ -257,6 +257,8 @@ File and line findings belong in inline comments, except under Carried Findings 
 | 4/5 | A finding of this round is open; an open loss item remains (one marked `restore`); a thread or earlier finding from step 3 or 3b is still open; or a claim in the body rests on something unverified. One clause names which |
 | 5/5 | None of the above |
 
+A claim that a job of the same pull request settles lowers no score. A job settles a claim where its success would prove the claim and the review read its state, through the action's `github_ci` tools, as unfinished or successful; a failed, cancelled or skipped job, or one whose state could not be read, settles nothing. The review names the claim and the job, at 5/5 too. Most reviews are posted before the build finishes, so a 5/5 does not say that the jobs pass. The success of a job does not prove behaviour on a live server that no job starts, a step that runs only after the merge, a measurement or manual test that no job repeats, that a regenerated image is right, or what the tests mock or do not reach.
+
 ## Loss Check
 
 A rewrite that drops a fact reads as a clean review to a diff review, which looks at the new lines. The loss check compares the old and new text of rewritten prose and comments, and asks for every fact, lead, identifier, number, path, candidate reading and checked range that is present in the old version and absent from the new.
@@ -321,6 +323,7 @@ The caller workflow must grant these permissions:
 
 | Permission | Level | Purpose |
 |------------|-------|---------|
+| `actions` | read | Read the state of the pull request's workflow runs and jobs (the action's `github_ci` tools) |
 | `contents` | read | Read repository files |
 | `pull-requests` | write | Post the review, inline comments and thread replies; resolve threads |
 | `issues` | write | Minimize outdated Claude comments and rewrite the run's progress comment (shell steps), and the action's progress comment |
@@ -330,6 +333,7 @@ The review step's tool access is restricted to:
 
 - `Read`, `Grep`, `Glob`, `BatchTool` — codebase exploration (read-only)
 - `mcp__github_inline_comment__create_inline_comment` — post inline review comments (built-in MCP tool)
+- `mcp__github_ci__get_ci_status`, `mcp__github_ci__get_workflow_run_details`, `mcp__github_ci__download_job_log` — read workflow runs, jobs and job logs; `claude-code-action` adds these itself because `track_progress` is set
 - `Bash(gh pr diff:*)` — read PR diff
 - `Bash(gh pr view:*)` — read PR metadata
 - `Bash(/tmp/claude-review-tools/claude-review-gh:*)` — the wrapper, the only command that writes
@@ -379,6 +383,7 @@ jobs:
   claude-review:
     uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-claude-code-review.yml@main
     permissions:
+      actions: read
       contents: read
       pull-requests: write
       issues: write

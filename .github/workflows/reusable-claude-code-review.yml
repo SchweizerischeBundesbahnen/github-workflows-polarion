@@ -783,6 +783,19 @@ jobs:
               finding from step 3 or 3b is still open; a claim in the body
               rests on something you could not verify. Name in one clause which.
               5/5 only where none of the above applies.
+              A claim that a job of this pull request settles lowers no score.
+              A job settles a claim where both hold: its success would prove the
+              claim, and you read its state and it is unfinished or successful.
+              Read the runs with `mcp__github_ci__get_ci_status` and a run's jobs
+              with `mcp__github_ci__get_workflow_run_details`, where a job whose
+              `conclusion` is null is unfinished. A failed, cancelled or skipped
+              job, and one whose state you could not read, settles nothing. Name
+              the claim and the job in one clause, at 5/5 too, and never say that
+              the job passes unless you read its success. The success of a job
+              does not prove behaviour on a live server that no job starts, a
+              step that runs only after the merge, a measurement or a manual test
+              that the description reports and no job repeats, that a regenerated
+              image is right, or what the tests mock or do not reach.
               Never present the score as a severity signal, and never let it
               stand in for saying what is open.
             - `<details><summary><h3>Carried Findings</h3></summary>`
