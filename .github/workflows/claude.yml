@@ -2,8 +2,8 @@
 name: Claude Code
 on:
   # An `@claude` comment in a conversation arrives only as this event. It is
-  # accepted because claude-code-action refuses an actor without write access and
-  # the job's own token only reads the repository.
+  # accepted because `reusable-claude.yml` skips bots and claude-code-action
+  # refuses any other actor without write access.
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   pull_request_review_comment:
