@@ -143,10 +143,12 @@ jobs:
       - name: Minimize outdated Claude comments
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # Fetch all claude[bot] comments matching summary or tracking patterns
           node_ids=$(gh api --paginate \
-            "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+            "repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
             --jq '.[] | select(.user.login == "claude[bot]" and (.body | test("Claude Code Review Summary|No issues found|No new issues found|Claude finished"))) | .node_id')
 
           for node_id in $node_ids; do
