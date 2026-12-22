@@ -31,17 +31,19 @@ on=$(grep -Ec '^ *persist-credentials: *true' "$WORKFLOW")
 unpersisted=$?
 report "no checkout persists its credential" "$unpersisted" "checkouts: $checkouts, false: $off, true: $on"
 
-# The one-line run: command of STEP, looked for only above the action's step.
-command=$(awk -v step="$STEP" '
+# The lines of STEP, looked for only above the action's step, and its one-line run: command.
+lines=$(awk -v step="$STEP" '
   /^[ -]*uses: *anthropics\/claude-code-action@/ { exit }
   /^ *- / { name = $0; sub(/^ *- name: */, "", name); found = (name == step) }
-  found && sub(/^ *run: */, "") { print; exit }' "$WORKFLOW")
+  found' "$WORKFLOW")
+command=$(sed -n '/^ *run: */{s///p;q;}' <<<"$lines")
+mapped=$(grep -Ec '^ *JOB_TOKEN: *\$\{\{ *github\.token *\}\} *(#.*)?$' <<<"$lines")
 JOB_TOKEN="$FAKE" GITHUB_SERVER_URL=https://github.example GITHUB_REPOSITORY=o/r \
   bash --noprofile --norc -eo pipefail -c "$command"
 url=$(git remote get-url origin)
-[ "$url" = "https://x-access-token:$FAKE@github.example/o/r" ]
+[ "$mapped" -eq 1 ] && [ "$url" = "https://x-access-token:$FAKE@github.example/o/r" ]
 written=$?
-report "the step puts the job token into the URL of origin" "$written" "command: ${command:-none found before the action}; origin: $url"
+report "the step puts the job token into the URL of origin" "$written" "step: $STEP; command: ${command:-none found before the action}; github.token mappings: $mapped; origin: $url"
 
 # The command the pinned action runs before the session. grep exits 1 for no match, 2 for an error.
 git remote set-url origin https://x-access-token:APP@github.example/o/r.git
