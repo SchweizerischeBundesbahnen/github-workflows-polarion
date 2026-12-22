@@ -313,6 +313,162 @@ case_refuses_empty_body() {
   expect_refused 'review with blank stdin'
 }
 
+# Every credential below is made up and built at run time, so that no secret
+# scanner reports this file.
+
+# letters N: N letters A.
+letters() {
+  printf '%*s' "$1" '' | tr ' ' A
+}
+
+# jwt HEADER PAYLOAD SIGNATURE: the shape of a JWT; each argument is the number
+# of letters in that segment, not counting the "eyJ" of the first two.
+jwt() {
+  printf 'eyJ%s.eyJ%s.%s' "$(letters "$1")" "$(letters "$2")" "$(letters "$3")"
+}
+
+# basic_value TEXT: the value that actions/checkout stores for the token TEXT.
+basic_value() {
+  printf 'x-access-token:%s' "$1" | base64 | tr -d '\n'
+}
+
+# expect_credential_refused LABEL: refused with exit status 2, and because of
+# the credential rather than for another reason.
+expect_credential_refused() {
+  expect_refused "$1" || return 1
+  if [ "$rc" -ne 2 ]; then
+    detail="$1: exit $rc, expected 2"
+    return 1
+  fi
+  if ! grep -q 'shaped like a credential' "$LOG/err"; then
+    detail="$1: refused for another reason: $(flat "$LOG/err")"
+    return 1
+  fi
+  return 0
+}
+
+# check_body_file_refused LABEL: reply and review both refuse the body in $BODY.
+check_body_file_refused() {
+  run_wrapper "$BODY" reply 2002
+  expect_credential_refused "reply, $1" || return 1
+  run_wrapper "$BODY" review
+  expect_credential_refused "review, $1"
+}
+
+# check_credential_refused LABEL TEXT
+check_credential_refused() {
+  body_file "$2"
+  check_body_file_refused "$1"
+}
+
+case_refuses_body_with_credential() {
+  check_credential_refused 'legacy GitHub token' "ghs_$(letters 36)" || return 1
+  check_credential_refused 'current GitHub token' "ghs_123456_$(jwt 17 200 200)" || return 1
+  check_credential_refused 'current GitHub token with a long application id' \
+    "ghs_123456789012_$(jwt 17 200 200)" || return 1
+  check_credential_refused 'Claude token' "sk-ant-oat01-$(letters 40)" || return 1
+  check_credential_refused 'Claude API key' "sk-ant-api03-$(letters 40)" || return 1
+  check_credential_refused 'basic value' "AUTHORIZATION: basic $(basic_value "ghs_$(letters 36)")" || return 1
+  check_credential_refused 'wrapped basic value' \
+    "$(basic_value "ghs_123456_$(jwt 17 200 200)" | fold -w 76)" || return 1
+  check_credential_refused 'token after a letter' "xghs_$(letters 36)" || return 1
+  check_credential_refused 'token in a remote URL on the third line' \
+    "$(printf '%s\n' 'The configuration reads:' '' \
+      "url = https://x-access-token:ghs_$(letters 36)@github.com/octo-org/octo-repo.git")"
+}
+
+case_refuses_bare_jwt() {
+  check_credential_refused 'JWT alone' "$(jwt 17 200 200)" || return 1
+  check_credential_refused 'JWT inside a sentence' "The value is \`$(jwt 17 200 200)\`, as read."
+}
+
+case_refuses_basic_value_with_plus_and_slash() {
+  # These six characters encode to groups that hold "+" and "/".
+  value=$(basic_value ">>>???$(letters 40)")
+  start=$(printf '%s' "$value" | cut -c 21-50)
+  case $start in
+    *+*/*) ;;
+    *) detail="the made-up value lacks + or /: $start"; return 1 ;;
+  esac
+  check_credential_refused 'basic value with + and /' "$value"
+}
+
+case_refuses_credential_escaped_for_markdown() {
+  # Markdown renders each of these without its backslashes.
+  check_credential_refused 'escaped GitHub token' "ghs\\_$(letters 36)" || return 1
+  check_credential_refused 'escaped Claude token' "sk\\-ant\\-oat01\\-$(letters 40)" || return 1
+  check_credential_refused 'escaped JWT' "$(jwt 17 40 40 | sed 's/[.]/\\./g')"
+}
+
+case_refuses_credential_beside_odd_bytes() {
+  printf 'text \377 ghs_%s\377\n' "$(letters 36)" >"$BODY"
+  check_body_file_refused 'bytes that are not UTF-8' || return 1
+  # The shell drops a NUL, so the posted text would hold the whole token.
+  printf 'text ghs_\000%s\n' "$(letters 36)" >"$BODY"
+  check_body_file_refused 'NUL inside the token'
+}
+
+case_credential_length_boundary() {
+  for prefix in ghs_ sk-ant-oat01- "$(basic_value '')"; do
+    check_body_unchanged "$prefix$(letters 29)" ||
+      { detail="29 characters after $prefix: $detail"; return 1; }
+    check_credential_refused "30 characters after $prefix" "$prefix$(letters 30)" || return 1
+  done
+  return 0
+}
+
+case_jwt_segment_boundary() {
+  for lengths in '9 40 40' '40 9 40' '40 40 9'; do
+    # Three numbers, split on purpose.
+    # shellcheck disable=SC2086
+    check_body_unchanged "$(jwt $lengths)" || { detail="JWT of $lengths: $detail"; return 1; }
+  done
+  for lengths in '10 40 40' '40 10 40' '40 40 10'; do
+    # shellcheck disable=SC2086
+    check_credential_refused "JWT of $lengths" "$(jwt $lengths)" || return 1
+  done
+  return 0
+}
+
+case_credential_refusal_does_not_print_it() {
+  for value in "ghs_$(letters 36)" "sk-ant-oat01-$(letters 40)" "$(jwt 17 40 40)"; do
+    body_file "$value"
+    for verb in 'reply 2002' review; do
+      # A verb and its argument, split on purpose.
+      # shellcheck disable=SC2086
+      run_wrapper "$BODY" $verb
+      expect_credential_refused "$verb" || return 1
+      if grep -q "$(letters 8)" "$LOG/err" "$LOG/out"; then
+        detail="$verb: the refusal prints the credential"
+        return 1
+      fi
+    done
+  done
+  return 0
+}
+
+case_body_discussing_credentials_unchanged() {
+  # Read from a file: bash 3.2 misparses a here-document inside $(...).
+  cat >"$WORK/discussion" <<'TEXT'
+## Claude Code Review Summary
+
+The prefixes `ghs_`, `ghs\_`, `sk-ant-`, `sk-ant-oat01-` and `eC1hY2Nlc3MtdG9rZW46`.
+The formats `ghs_APPID_JWT` and `ghs\_APPID\_JWT`, and `eyJ` as the start of a JWT.
+Elided: `ghs_12345_eyJ...`, `ghs_123456_eyJhbGciOiJSUzI1NiJ9...`, `eyJhbGciOiJSUzI1NiJ9.eyJ...`.
+Elided after a whole JWT header: `ghs_123456_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...`.
+Patterns: `ghs_[A-Za-z0-9]{36}\b` and `/sk-ant-[A-Za-z0-9_-]{20,}/g`.
+ghs_[A-Za-z0-9]{30}|sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}
+The URL `https://x-access-token:${githubToken}@github.com/octo-org/octo-repo.git`.
+Redacted: `[REDACTED_GITHUB_TOKEN]` and `AUTHORIZATION: basic ***`.
+The commit 0123456789abcdef0123456789abcdef01234567 and the thread PRRT_kwDOABCDEF4ABCDEFGHIJKLMNOP.
+| docs/task-ant-migration/build-properties.example.xml | moved |
+| docs/task-ant-migration-guide-for-polarion-extensions.md | added |
+| docs/task-ant-migration-guide-for-maintainers-of-polarion-extensions.md | added |
+The test `test_container_weighs_less_than_the_configured_maximum` fails.
+TEXT
+  check_body_unchanged "$(cat "$WORK/discussion")"
+}
+
 case_refuses_conf_missing_repo() {
   write_conf "PR=42" "THREADS_JSON=$THREADS"
   body_file 'text'
@@ -397,6 +553,15 @@ if begin_case refuses_extra_arguments; then case_refuses_extra_arguments; end_ca
 if begin_case refuses_unknown_verb; then case_refuses_unknown_verb; end_case $?; fi
 if begin_case refuses_no_verb; then case_refuses_no_verb; end_case $?; fi
 if begin_case refuses_empty_body; then case_refuses_empty_body; end_case $?; fi
+if begin_case refuses_body_with_credential; then case_refuses_body_with_credential; end_case $?; fi
+if begin_case refuses_bare_jwt; then case_refuses_bare_jwt; end_case $?; fi
+if begin_case refuses_basic_value_with_plus_and_slash; then case_refuses_basic_value_with_plus_and_slash; end_case $?; fi
+if begin_case refuses_credential_escaped_for_markdown; then case_refuses_credential_escaped_for_markdown; end_case $?; fi
+if begin_case refuses_credential_beside_odd_bytes; then case_refuses_credential_beside_odd_bytes; end_case $?; fi
+if begin_case credential_length_boundary; then case_credential_length_boundary; end_case $?; fi
+if begin_case jwt_segment_boundary; then case_jwt_segment_boundary; end_case $?; fi
+if begin_case credential_refusal_does_not_print_it; then case_credential_refusal_does_not_print_it; end_case $?; fi
+if begin_case body_discussing_credentials_unchanged; then case_body_discussing_credentials_unchanged; end_case $?; fi
 if begin_case refuses_conf_missing_repo; then case_refuses_conf_missing_repo; end_case $?; fi
 if begin_case conf_parsed_not_sourced; then case_conf_parsed_not_sourced; end_case $?; fi
 if begin_case environment_does_not_override_conf; then case_environment_does_not_override_conf; end_case $?; fi

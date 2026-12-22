@@ -370,6 +370,8 @@ Fixed — this issue has been addressed in the current code.
 END_OF_BODY
 ```
 
+The wrapper also refuses a `reply` or `review` body that holds text shaped like a credential of the run: a GitHub installation token, a Claude token, a JWT, or the base64 value in which `actions/checkout` stores the job token. It posts nothing and does not repeat the text in its message. The check asks for a minimum number of characters after the opening of a token. A prefix alone, a pattern, or a token cut to fewer characters than that is not refused; a made-up token that reaches the minimum is, and so is a long name that happens to have the same shape. A token of the current GitHub format, `ghs_APPID_JWT`, is recognised by its JWT, so it is refused only where all three parts of the JWT are present. See [Credentials of the run](#credentials-of-the-run).
+
 The other two Claude calls hold these grants and post nothing:
 
 | Call | Grants |
@@ -381,9 +383,21 @@ The diff review holds no git grant, although `/code-review` was measured holding
 
 The verdict step warns on every run that lists the permission denials of each Claude call, by tool name and, for `Bash`, the first word of the command only (`<assignment>` where that word holds an `=`), so that a grant that fails closed is visible on every run. Where the review step itself failed, its denials are also printed with up to 300 characters of their input, as the failed-run reason below describes.
 
-All three calls run with `--permission-mode dontAsk`: a call that needs permission and that no grant covers is denied, whereas in auto mode, the action's default, a safety review may allow it. Claude Code still runs its own set of read-only commands, such as `git status`, without a grant; the diff review denies `git` altogether, and the loss check has no `Bash`. The file-editing tools are removed from every call. The review step also denies `git add`, `git commit`, `git push` and `git rm`, which closes the scripts through which the action would otherwise let it commit and push. A command longer than 10,000 characters is denied even where a grant covers it, so the prompt asks the reviewer to stay below that.
+All three calls run with `--permission-mode dontAsk`: a call that needs permission and that no grant covers is denied, whereas in auto mode, the action's default, a safety review may allow it. Claude Code still runs its own set of read-only commands, such as `ls` or, where no rule denies it, `git status`, without a grant; the diff review and the review step deny `git`, `ps` and `pgrep` altogether, and the loss check has no `Bash`. The file-editing tools are removed from every call. The review step also names `git add`, `git commit`, `git push` and `git rm` in deny rules of their own, which closes the scripts through which the action would otherwise let it commit and push. A command longer than 10,000 characters is denied even where a grant covers it, so the prompt asks the reviewer to stay below that.
 
 With these grants, no call can change the branch under review or any other branch, edit files in the checkout, or run builds or tests. This rests on the flags above and not on the token: `contents: read` limits the job's token, not the token of the Claude GitHub App that the action uses. Allow rules in the calling repository's own `.claude/settings.json` do not add to the grants: Claude Code ignores them in a workspace that has not been trusted, and neither this workflow nor the action marks it as trusted. Hooks in that file, which the action reads from the base branch, do run and are not covered by these flags; a hook that calls a file outside the paths the action restores, such as `.claude/`, runs the version of the pull request. Inline comments and the progress comment are written by the action's tools; every other write by a call goes through the wrapper.
+
+### Credentials of the run
+
+While a Claude call runs, the job holds the token of the Claude GitHub App, the job's own token and `CLAUDE_CODE_OAUTH_TOKEN`. What keeps them out of a public text depends on the channel:
+
+| Channel or copy | What stops a credential |
+|-----------------|-------------------------|
+| `reply` and `review` | The wrapper refuses the body |
+| Inline comments and the progress comment | The action's own redaction, which misses some forms, among them the base64 form and a token written with Markdown backslash escapes |
+| Stored copies: `.git/config` (app token, in the URL of `origin`); the `git-credentials-*.config` file of `actions/checkout` in the runner's temporary directory (job token, in base64); `/proc`; and the arguments of the Claude process | Deny rules: every call denies reading `.git`, that file and `/proc`; the two calls that have `Bash` also deny `git`, `ps` and `pgrep` |
+
+These controls narrow the routes and do not isolate the credentials. The tokens stay in the environment of the Claude process, a recursive `grep` over the checkout still reads `.git/config`, and a copy that is encoded in another way or split can pass every text check. The job log is a further channel, which the wrapper does not cover: where the review step fails, the log shows up to 300 characters of each denied call, and only GitHub's masking of the values it knows as secrets applies there.
 
 ## Usage
 

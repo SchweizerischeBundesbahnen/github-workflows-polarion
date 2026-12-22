@@ -8,7 +8,8 @@
 # against the classified-threads JSON as exact strings with jq --arg and are
 # handed to gh as separate arguments or GraphQL variables, never spliced into a
 # jq program or a query. Anything else is refused with a message on stderr and
-# exit status 2, without calling gh.
+# exit status 2, without calling gh. A body that holds text shaped like a
+# credential of the run is refused in the same way.
 #
 #   reply COMMENT_ID   (body on stdin)  reply to a claude, bot or human thread
 #   resolve THREAD_ID                   resolve a claude, bot or human thread
@@ -62,6 +63,17 @@ re_number='^[1-9][0-9]*$'
 re_digits='^[0-9]+$'
 re_node='^[A-Za-z0-9_=-]+$'
 re_nonblank='[^[:space:]]'
+# Text shaped like a credential of the run, in this order: a GitHub installation
+# token (the app token and the job token) of the legacy format, which is
+# alphanumeric after its prefix; a Claude token, such as sk-ant-oat01-...; a
+# JWT with all three parts, whatever precedes it, which covers the current
+# GitHub format ghs_APPID_JWT; the job token as actions/checkout stores it,
+# "x-access-token:<token>" in base64. What must follow a prefix tells a token
+# from a prefix or a pattern that a review names, and from most names that hold
+# a prefix inside a word, such as "weighs_less_than". No left boundary: a token
+# glued to a letter is still a token. The lengths are minimums, since token
+# formats change.
+re_credential='ghs_[A-Za-z0-9]{30}|sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{30}|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}|eC1hY2Nlc3MtdG9rZW46[A-Za-z0-9+/]{30}'
 
 [[ $REPO =~ $re_repo ]] || die "configured REPO is not owner/name: $REPO"
 case $REPO in
@@ -81,13 +93,23 @@ thread_has() {
     "$THREADS_JSON" >/dev/null
 }
 
-# read_body VERB: reads the body from stdin into $body; refuses a blank one.
+# read_body VERB: reads the body from stdin into $body; refuses a blank one and
+# one that holds text shaped like a credential, which the message never repeats.
 read_body() {
   if [ -t 0 ]; then
     die "$1 takes its body on stdin"
   fi
   body=$(cat)
   [[ $body =~ $re_nonblank ]] || die "$1: empty body on stdin"
+  # Bytes, not characters: in a UTF-8 locale an invalid byte can end the match
+  # with an error, which would let the body through.
+  local LC_ALL=C
+  # Markdown renders "ghs\_" as "ghs_", so the check ignores backslashes.
+  local text
+  text=${body//\\/}
+  if [[ $text =~ $re_credential ]]; then
+    die "$1: the body holds text shaped like a credential; nothing was posted. Take that text out and call again; never re-encode or split it"
+  fi
 }
 
 # $id is a GraphQL variable, not a shell one.
