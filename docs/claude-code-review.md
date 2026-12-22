@@ -287,7 +287,7 @@ A diff that only adds prose, changes code without removing a comment line, or de
 The default changes to `code-review` only after a pilot shows it is no worse than `legacy`. The pilot measures `/code-review` followed by the review step's confirmation filter (step 6), not `/code-review` alone:
 
 1. One caller, whose pull requests are mostly human-authored and do not edit Claude workflows, is named in a follow-up issue.
-2. Baseline: that caller's first ~10 pull requests reviewed under `legacy` after this change merged, so that both sides run the same wrapper and loss check.
+2. Baseline: that caller's first ~10 pull requests reviewed under `legacy` with the limits described in [Permissions](#permissions) in place, so that both sides run the same wrapper, permission mode and loss check.
 3. The caller then switches to `code-review` in a pull request of its own, and its next ~10 pull requests are reviewed under it.
 4. For each pull request the repository owner counts: (a) findings the author or a human reviewer dismissed as false; (b) defects found later in code the pull request changed and traced to it, counted over the same window length after each merge; (c) job minutes of the review job.
 5. The default changes, in a separate pull request, once the `code-review` pull requests show no more of (a), (b) or (c) than the baseline.
@@ -334,6 +334,7 @@ The review step's tool access is restricted to:
 - `Read`, `Grep`, `Glob`, `BatchTool` — codebase exploration (read-only)
 - `mcp__github_inline_comment__create_inline_comment` — post inline review comments (built-in MCP tool)
 - `mcp__github_ci__get_ci_status`, `mcp__github_ci__get_workflow_run_details`, `mcp__github_ci__download_job_log` — read workflow runs, jobs and job logs; `claude-code-action` adds these itself because `track_progress` is set
+- `mcp__github_comment__update_claude_comment` — update the run's progress comment; added by the action for the same reason
 - `Bash(gh pr diff:*)` — read PR diff
 - `Bash(gh pr view:*)` — read PR metadata
 - `Bash(/tmp/claude-review-tools/claude-review-gh:*)` — the wrapper, the only command that writes
@@ -366,7 +367,9 @@ The diff review holds no git grant, although `/code-review` was measured holding
 
 The verdict step warns on every run that lists the permission denials of each Claude call, by tool name and, for `Bash`, the first word of the command only (`<assignment>` where that word holds an `=`), so that a grant that fails closed is visible on every run. Where the review step itself failed, its denials are also printed with up to 300 characters of their input, as the failed-run reason below describes.
 
-No write access to the repository. No ability to run builds, tests, or modify files. PR comment and thread writes go only through the wrapper.
+All three calls run with `--permission-mode dontAsk`: a call that needs permission and that no grant covers is denied, whereas in auto mode, the action's default, a safety review may allow it. Claude Code still runs its own set of read-only commands, such as `git status`, without a grant; the diff review denies `git` altogether, and the loss check has no `Bash`. The file-editing tools are removed from every call. The review step also denies `git add`, `git commit`, `git push` and `git rm`, which closes the scripts through which the action would otherwise let it commit and push. A command longer than 10,000 characters is denied even where a grant covers it, so the prompt asks the reviewer to stay below that.
+
+With these grants, no call can change the branch under review, edit files in the checkout, or run builds or tests. This rests on the flags above and not on the token: `contents: read` limits the job's token, not the token of the Claude GitHub App that the action uses. Allow rules in the calling repository's own `.claude/settings.json` may add to the grants; they do not lift a denial, but one for `gh api`, for example, would reopen a way to change the branch. Inline comments and the progress comment are written by the action's tools; every other write by a call goes through the wrapper.
 
 ## Usage
 
