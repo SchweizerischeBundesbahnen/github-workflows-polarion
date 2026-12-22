@@ -16,7 +16,6 @@ This repository contains **GitHub Actions workflows (reusable and caller/CI)** a
 - Workflows must set `permissions: {}` at the top level and grant only required permissions at the job level
 - Checkout steps must include `persist-credentials: false` — exceptions:
   - `reusable-claude-code-review.yml` — `claude-code-action` needs git credentials for PR branch fetch
-  - `reusable-claude.yml` — `claude-code-action` needs git credentials to operate on the PR branch
   - `reusable-actionlint.yml` — reviewdog falls back to `git fetch` for diff fetching on private repos
 - Reusable workflows accept secrets via `workflow_call` — never hardcode secrets or tokens
 - Use `${{ github.repository_owner }}` instead of hardcoding the org name to keep workflows portable — except where a reusable workflow checks out its OWN source, which uses `${{ job.workflow_repository }}` and `${{ job.workflow_sha }}` so the caller's `uses:` ref decides that content too. Those four `job.workflow_*` properties do not exist on GitHub Enterprise Server. They were unmodelled by upstream actionlint (rhysd/actionlint#647) and needed a `.github/actionlint.yaml` filter; the maintained fork models them, so that file is gone — do not reintroduce it for this

@@ -34,9 +34,9 @@ jobs:
           set -euo pipefail
           shellcheck --version
           shellcheck .github/scripts/*.sh .github/scripts/tests/*.sh
-      # Each test builds what it needs under mktemp -d and puts a stub gh first
-      # on PATH, so no step here holds a token. Every test runs even after one
-      # fails, and the step fails if any failed.
+      # Each test builds what it needs under mktemp -d, with a stub gh first on
+      # PATH where its script calls gh, so no step here holds a token. Every test
+      # runs even after one fails, and the step fails if any failed.
       - name: Tests
         shell: bash
         run: |

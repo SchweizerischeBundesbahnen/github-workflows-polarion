@@ -53,6 +53,13 @@ The caller must grant the following at the job level:
 
 The reusable workflow itself declares the same permissions at the job level. Top-level permissions are `{}`.
 
+### Credentials of the run
+
+- **Removed before the session**: the job token in the URL of `origin`. A step puts it there for the action's branch setup, and the action overwrites that URL. `actions/checkout` does not persist it, because the action neither removes nor redacts that base64 copy.
+- **Still readable by the session**: the app token, in the URL of `origin`; the app token, the job token and `CLAUDE_CODE_OAUTH_TOKEN`, in the environment that the action gives to Claude; the app token and, on pull requests, the job token, in the `--mcp-config` argument of the Claude process and in the environment of the MCP servers it configures; and the job token, `CLAUDE_CODE_OAUTH_TOKEN` and the OIDC request token, in the environment of the action's own process, through `/proc`, because that process runs as the same user. The action removes the OIDC request token from the environment that it gives to Claude.
+
+Of what a session writes, only the progress comment is redacted, by common token formats. A commit is checked by GitHub's push protection, where the repository has it enabled. The step summary and what a shell command sends are not checked. A re-encoded or split token can pass every check.
+
 ## Usage
 
 ```yaml
