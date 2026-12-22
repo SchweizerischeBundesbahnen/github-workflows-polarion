@@ -123,9 +123,13 @@ jobs:
         with:
           # The scripts come from this workflow's own commit, which the caller's
           # `uses:` ref decides, so a consumer's pull request cannot change the
-          # command that writes to it. (A caller using `./`, as this repository's
-          # does, runs the workflow and its scripts from the pull request's own
-          # commit; that this resolves as expected there is unmeasured.)
+          # command that writes to it. (A caller using `./` or `$/` runs the
+          # workflow and its scripts from the pull request's own commit; that
+          # this resolves as expected there is unmeasured. This repository's
+          # caller uses `@main` since the change for #140, so its pull requests
+          # run the default branch's workflow and scripts, as a consumer's do;
+          # whether the action's validation guard accepts that form is
+          # unmeasured.)
           # `job.workflow_repository` and
           # `job.workflow_sha` are the documented way for a reusable workflow to
           # reach its own source; both are unavailable on GitHub Enterprise
@@ -139,10 +143,12 @@ jobs:
       - name: Minimize outdated Claude comments
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # Fetch all claude[bot] comments matching summary or tracking patterns
           node_ids=$(gh api --paginate \
-            "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+            "repos/$REPOSITORY/issues/$PR_NUMBER/comments" \
             --jq '.[] | select(.user.login == "claude[bot]" and (.body | test("Claude Code Review Summary|No issues found|No new issues found|Claude finished"))) | .node_id')
 
           for node_id in $node_ids; do
@@ -928,9 +934,10 @@ jobs:
           # A successful step without a conclusion output ran no review: the action
           # returns before running Claude (run.ts), most often on its workflow
           # validation guard, which refuses a run whose caller workflow, or a
-          # reusable workflow it calls through ./.github/workflows/, differs from
-          # the default branch. The skip output that names that cause is not
-          # declared in action.yml, so the empty conclusion is the only signal.
+          # reusable workflow it calls through ./.github/workflows/ or
+          # $/.github/workflows/, differs from the default branch. The skip
+          # output that names that cause is not declared in action.yml, so the
+          # empty conclusion is the only signal.
           # Warned rather than failed: such a pull request cannot get a review
           # before it merges, so a red check would only block it.
           if [[ "$OUTCOME" == success && -z "$CONCLUSION" ]]; then

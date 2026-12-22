@@ -21,7 +21,10 @@ concurrency:
 permissions: {}
 jobs:
   claude-review:
-    uses: $/.github/workflows/reusable-claude-code-review.yml
+    # @main, not $/ like the sibling callers: claude-code-action skips a run whose reusable
+    # workflow, called through ./ or $/, differs from the default branch (#140). Do not change
+    # it back to $/ for consistency; revert it only as CLAUDE.md, "Known Limitation", states.
+    uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-claude-code-review.yml@main  # zizmor: ignore[unpinned-uses]
     permissions:
       actions: read
       contents: read
