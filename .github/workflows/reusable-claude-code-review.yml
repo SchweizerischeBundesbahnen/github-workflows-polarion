@@ -602,7 +602,9 @@ jobs:
             1. Read CLAUDE.md and any files it references to learn project
             conventions and review standards.
 
-            2. Get the PR diff with `gh pr diff`. Read both classified JSON files:
+            2. Get the PR diff with `gh pr diff`, as a command of its own: with
+            a `cd` before it, the call can be denied. Read both classified JSON
+            files:
 
             `/tmp/classified-threads.json` — inline review threads:
             ```json
