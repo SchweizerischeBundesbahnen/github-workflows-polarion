@@ -24,6 +24,8 @@ jobs:
   claude-review:
     # Skip Claude review for bot PRs, fork PRs and drafts.
     #
+    # Why forks are skipped: docs/claude-code-review.md, "Fork Pull Requests".
+    #
     # Drafts are skipped because callers subscribe to `synchronize`, so every
     # push to a work-in-progress branch would otherwise cost a full review.
     # The `ready_for_review` trigger already encodes the intent that a draft

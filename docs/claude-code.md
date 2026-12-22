@@ -27,6 +27,18 @@ A run is only dispatched when **all** of the following hold:
 - The triggering actor is not a bot (`sender.type != 'Bot'`)
 - The event payload contains the string `@claude` in the relevant field (comment body, review body, issue body, or issue title)
 
+### Fork Pull Requests
+
+Claude does not work on a pull request from a fork, because `claude-code-action` skips it unless the input `allow_fork_prs` is `true`, which this workflow does not set:
+
+| Mention in | Mentioned by | Result |
+|------------|--------------|--------|
+| Conversation comment | Actor with write access | The action logs a warning and succeeds without starting Claude |
+| Conversation comment | Actor without write access | The action fails |
+| Review or review comment | Anyone | In a public repository, the run receives no secrets and Claude does not start |
+
+The reasons are in [`claude-code-review.md`](claude-code-review.md#fork-pull-requests).
+
 ## Permissions
 
 The caller must grant the following at the job level:

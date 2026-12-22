@@ -38,10 +38,24 @@ The caller workflow triggers on pull request events:
 The review is **skipped** for:
 
 - Bot PRs (username contains `[bot]`)
-- PRs from forked repositories
+- PRs from forked repositories (see [Fork Pull Requests](#fork-pull-requests))
 - Draft PRs: the review runs once the PR is marked ready, and on every push after that
 
 A caller's own `paths-ignore` also decides which pull requests are reviewed. This repository's caller ignores `**.md`, `**.txt` and `docs/**`, so a pull request here that changes only those files gets no review and therefore no loss check.
+
+### Fork Pull Requests
+
+The job condition `github.event.pull_request.head.repo.fork == false` skips pull requests from forks deliberately, for three reasons:
+
+- **The run has no credentials.** In a public repository, GitHub passes no secret other than `GITHUB_TOKEN` to a `pull_request` run from a fork and reduces the write permissions of that token to read. The run therefore receives no `CLAUDE_CODE_OAUTH_TOKEN` and cannot post a review. The settings that relax this exist only for private and internal repositories.
+- **`claude-code-action` skips such pull requests itself**, unless its input `allow_fork_prs` is `true`, which this workflow does not set. The action step then succeeds without starting Claude, so removing the job condition would not yield a review.
+- **The action requires write access.** Where a run does have credentials, the action fails unless the triggering actor can write to the repository, which an external contributor cannot.
+
+`pull_request_target` is not a way around this. GitHub blocks this event in public repositories by default. Where a policy permits it, it supplies the secrets, but the last two reasons still apply, and checking out the head of a fork, which `actions/checkout` refuses by default under this trigger, places untrusted code in a job that holds secrets and a token that can write.
+
+The OB1 project attempted fork reviews with this action and, after a series of fixes, [settled on a manual `workflow_dispatch`](https://github.com/NateBJones-Projects/OB1/commits/main/.github/workflows/claude-review.yml). One of its obstacles no longer exists: the action then fetched the head branch by name from `origin`, where the branch of a fork is absent, whereas it now fetches the head commit. None of the three reasons depends on that obstacle.
+
+No comment is posted on a skipped pull request. The token of the run cannot write, so a comment would need a separate workflow on a privileged trigger, `pull_request_target` or `workflow_run`, in every calling repository. For `@claude` mentions on a pull request from a fork, see [`claude-code.md`](claude-code.md#fork-pull-requests).
 
 ### Concurrency
 

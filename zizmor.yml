@@ -1,7 +1,7 @@
 ---
 rules:
-  # Secrets are protected by GitHub's fork PR approval requirement,
-  # which prevents untrusted workflows from accessing secrets without explicit approval.
+  # GitHub passes no secrets to pull request runs from forks of a public repository.
+  # On issue, comment and review events, claude-code-action refuses actors without write access.
   secrets-outside-env:
     ignore:
       - claude-code-review.yml
