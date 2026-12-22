@@ -118,6 +118,23 @@ jobs:
 ```
 
 ```yaml
+# Release tags without the `v` prefix — set in committed files, never by an input:
+#   release-please-config.json:
+#     {"release-type": "simple", "include-v-in-tag": false, "packages": {".": {}}}
+#   .release-please-manifest.json, holding the last released version: {".": "1.2.3"}
+# Without the manifest, release-please stops with "Missing required manifest versions".
+jobs:
+  release-please:
+    uses: SchweizerischeBundesbahnen/github-workflows-polarion/.github/workflows/reusable-release-please.yml@main
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      config-file: release-please-config.json
+      manifest-file: .release-please-manifest.json
+```
+
+```yaml
 # CodeQL — one caller workflow, one job per analysed language. A repository with
 # both Java and a JavaScript UI needs both jobs: each reusable workflow covers
 # only the languages named in its file, and a language nobody analyses is simply
