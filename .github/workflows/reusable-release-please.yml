@@ -8,11 +8,6 @@ on:
         required: false
         type: string
         default: simple
-      include-v-in-tag:
-        description: Whether to include v prefix in tag (e.g. v1.0.0 vs 1.0.0)
-        required: false
-        type: boolean
-        default: true
       target-branch:
         description: The branch to create releases from
         required: false
@@ -59,7 +54,6 @@ jobs:
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc  # v5
         with:
           release-type: ${{ inputs.config-file == '' && inputs.release-type || '' }}
-          include-v-in-tag: ${{ inputs.include-v-in-tag }}
           target-branch: ${{ inputs.target-branch || github.ref_name }}
           config-file: ${{ inputs.config-file || '' }}
           manifest-file: ${{ inputs.manifest-file || '' }}
