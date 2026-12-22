@@ -127,9 +127,8 @@ jobs:
           # workflow and its scripts from the pull request's own commit; that
           # this resolves as expected there is unmeasured. This repository's
           # caller uses `@main` since the change for #140, so its pull requests
-          # run the default branch's workflow and scripts, as a consumer's do;
-          # whether the action's validation guard accepts that form is
-          # unmeasured.)
+          # run the default branch's workflow and scripts, as a consumer's do,
+          # and the action's validation guard accepts that form.)
           # `job.workflow_repository` and
           # `job.workflow_sha` are the documented way for a reusable workflow to
           # reach its own source; both are unavailable on GitHub Enterprise
