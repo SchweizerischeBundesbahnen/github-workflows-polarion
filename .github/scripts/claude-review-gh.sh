@@ -14,16 +14,15 @@
 #   resolve THREAD_ID                   resolve a claude, bot or human thread
 #   minimize NODE_ID                    minimize the first comment of a claude
 #                                       or bot thread as OUTDATED
-#   copilot-status                      Copilot check run of the head commit
 #   review             (body on stdin)  post the summary review, as a comment
 #
 # Configuration: claude-review-gh.conf in this script's own directory, plain
-# KEY=value lines parsed here (never sourced). Keys REPO, PR, HEAD_SHA and
-# THREADS_JSON are all required; unknown keys are ignored. No environment
-# variable overrides any of them.
+# KEY=value lines parsed here (never sourced). Keys REPO, PR and THREADS_JSON
+# are all required; unknown keys are ignored. No environment variable
+# overrides any of them.
 set -euo pipefail
 
-usage='usage: claude-review-gh reply COMMENT_ID <BODY | resolve THREAD_ID | minimize NODE_ID | copilot-status | review <BODY'
+usage='usage: claude-review-gh reply COMMENT_ID <BODY | resolve THREAD_ID | minimize NODE_ID | review <BODY'
 
 die() {
   printf 'claude-review-gh: %s\n' "$*" >&2
@@ -38,7 +37,6 @@ fi
 
 REPO=''
 PR=''
-HEAD_SHA=''
 THREADS_JSON=''
 while IFS= read -r line || [ -n "$line" ]; do
   case $line in
@@ -50,7 +48,6 @@ while IFS= read -r line || [ -n "$line" ]; do
   case $key in
     REPO) REPO=$value ;;
     PR) PR=$value ;;
-    HEAD_SHA) HEAD_SHA=$value ;;
     THREADS_JSON) THREADS_JSON=$value ;;
     *) ;;
   esac
@@ -58,12 +55,10 @@ done <"$conf"
 
 [ -n "$REPO" ] || die "configuration lacks REPO: $conf"
 [ -n "$PR" ] || die "configuration lacks PR: $conf"
-[ -n "$HEAD_SHA" ] || die "configuration lacks HEAD_SHA: $conf"
 [ -n "$THREADS_JSON" ] || die "configuration lacks THREADS_JSON: $conf"
 
 re_repo='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$'
 re_number='^[1-9][0-9]*$'
-re_sha='^[0-9a-f]{7,64}$'
 re_digits='^[0-9]+$'
 re_node='^[A-Za-z0-9_=-]+$'
 re_nonblank='[^[:space:]]'
@@ -74,7 +69,6 @@ case $REPO in
   *) ;;
 esac
 [[ $PR =~ $re_number ]] || die "configured PR is not a number: $PR"
-[[ $HEAD_SHA =~ $re_sha ]] || die "configured HEAD_SHA is not a commit SHA: $HEAD_SHA"
 [ -r "$THREADS_JSON" ] || die "classified threads not readable: $THREADS_JSON"
 
 # thread_has FIELD ID LISTS: true when a thread in one of the LISTS (a JSON
@@ -101,7 +95,6 @@ read_body() {
 resolve_query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }'
 # shellcheck disable=SC2016
 minimize_query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }'
-copilot_jq='.check_runs[] | select(.name == "Copilot code review") | {status, conclusion}'
 
 [ "$#" -ge 1 ] || die "no verb; $usage"
 verb=$1
@@ -132,12 +125,6 @@ case $verb in
     thread_has node_id "$id" '["claude_threads","bot_threads"]' ||
       die "minimize: $id is not the node_id of a claude or bot thread"
     exec gh api graphql -f "query=$minimize_query" -f "id=$id"
-    ;;
-  copilot-status)
-    [ "$#" -eq 0 ] || die "copilot-status takes no arguments"
-    # Every page: the Copilot run may sit past the first page of check runs.
-    # per_page goes in the URL, since -f would turn the GET into a POST.
-    exec gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq "$copilot_jq"
     ;;
   review)
     [ "$#" -eq 0 ] || die "review takes no arguments; the body comes on stdin"

@@ -20,7 +20,7 @@ The workflow runs four scripts from `.github/scripts/`, each tested by `.github/
 | `prepare-loss-check.sh` | Decides whether the loss check runs and copies the files it reads (see [Loss check](#loss-check)) |
 | `claude-result-reason.sh` | States in the job log why an action step returned an error result (see [Configuration](#configuration)); `reusable-claude.yml` runs an inline copy of it, which its test keeps identical |
 
-The workflow reads these scripts from its own source, `job.workflow_repository` at `job.workflow_sha`, so the caller's `uses:` ref decides them as it decides the workflow, and a consumer's pull request cannot change them. A caller that uses `./` or `$/` runs both from the pull request's own commit; that this resolves as expected is unmeasured. Since the change for #140, this repository's caller calls the workflow by `@main`, as a consumer's does, so its pull requests run the default branch's workflow and scripts, not their own. Whether the action's workflow validation guard accepts that form, so that a pull request changing only `reusable-claude-code-review.yml` receives a review, is unmeasured (see `CLAUDE.md`, "Known Limitation: a PR editing a Claude workflow gets no Claude review"). The checkout uses the caller's token to read this public repository. The `job.workflow_*` properties do not exist on GitHub Enterprise Server, so the workflow does not run there: its first step fails with an error where either property is empty, before any checkout, rather than read the scripts from the caller's repository.
+The workflow reads these scripts from its own source, `job.workflow_repository` at `job.workflow_sha`, so the caller's `uses:` ref decides them as it decides the workflow, and a consumer's pull request cannot change them. A caller that uses `./` or `$/` runs both from the pull request's own commit; that this resolves as expected is unmeasured. Since the change for #140, this repository's caller calls the workflow by `@main`, as a consumer's does, so its pull requests run the default branch's workflow and scripts, not their own. The action's workflow validation guard accepts that form, so a pull request changing only `reusable-claude-code-review.yml` receives a review (see `CLAUDE.md`, "Known Limitation: a PR editing a Claude workflow gets no Claude review"). The checkout uses the caller's token to read this public repository. The `job.workflow_*` properties do not exist on GitHub Enterprise Server, so the workflow does not run there: its first step fails with an error where either property is empty, before any checkout, rather than read the scripts from the caller's repository.
 
 ## Trigger Conditions
 
@@ -104,7 +104,7 @@ The script fails the step only where a page is left unread (`hasNextPage` true o
 
 ### Pre-step C: Install the Review Tools (shell)
 
-Copies the wrapper, `prepare-loss-check.sh` and `claude-result-reason.sh` to `/tmp/claude-review-tools/` (the classify script already ran from the checkout), writes the wrapper's configuration (`REPO`, `PR`, `HEAD_SHA`, `THREADS_JSON`) beside it, makes the wrapper, the two scripts, its configuration, the directory and both classified JSON files read-only, and removes the script checkout from the workspace so that Claude's `Read`, `Grep` and `Glob` never see it.
+Copies the wrapper, `prepare-loss-check.sh` and `claude-result-reason.sh` to `/tmp/claude-review-tools/` (the classify script already ran from the checkout), writes the wrapper's configuration (`REPO`, `PR`, `THREADS_JSON`) beside it, makes the wrapper, the two scripts, its configuration, the directory and both classified JSON files read-only, and removes the script checkout from the workspace so that Claude's `Read`, `Grep` and `Glob` never see it.
 
 ### Step 1: Learn Project Context
 
@@ -129,7 +129,7 @@ Step 3b does the same for the findings in Claude's own earlier review bodies, wh
 
 ### Step 4: Triage Bot Reviewer Comments (Copilot, Greptile, etc.)
 
-Claude triages comments from all bot reviewers using `bot_threads` from the pre-classified JSON. For Copilot specifically, it first checks if the check run exists and polls every 30 seconds (up to 5 minutes) if still running.
+Claude triages comments from all bot reviewers using `bot_threads` from the pre-classified JSON.
 
 For each unresolved thread in `bot_threads`, Claude reads the **current file content** and classifies:
 
@@ -334,17 +334,16 @@ The review step's tool access is restricted to:
 - `Bash(gh pr view:*)` — read PR metadata
 - `Bash(/tmp/claude-review-tools/claude-review-gh:*)` — the wrapper, the only command that writes
 
-The wrapper (`.github/scripts/claude-review-gh.sh`) replaces the former `Bash(gh api:*)` and `Bash(gh pr review:*)` grants, which admitted any REST or GraphQL call, and any review event, to a token that can write. It has five verbs, each with a fixed method and query, and refuses anything else without calling `gh`:
+The wrapper (`.github/scripts/claude-review-gh.sh`) replaces the former `Bash(gh api:*)` and `Bash(gh pr review:*)` grants, which admitted any REST or GraphQL call, and any review event, to a token that can write. It has four verbs, each with a fixed method and query, and refuses anything else without calling `gh`:
 
 | Verb | Allowed only for | Call |
 |------|------------------|------|
 | `reply COMMENT_ID` (body on stdin) | the `comment_id` of a claude, bot or human thread | REST reply to that review comment |
 | `resolve THREAD_ID` | the `thread_id` of a claude, bot or human thread | `resolveReviewThread` |
 | `minimize NODE_ID` | the `node_id` of a claude or bot thread | `minimizeComment`, classifier `OUTDATED` |
-| `copilot-status` | — | Copilot check run of the head commit |
 | `review` (body on stdin) | — | `gh pr review --comment` on this pull request |
 
-Identifiers are checked against `/tmp/classified-threads.json`, and the repository, pull request and head commit come from the read-only configuration, never from the model. Every body, for `reply` and `review` alike, goes on stdin as a quoted heredoc; a body passed as an argument is refused:
+Identifiers are checked against `/tmp/classified-threads.json`, and the repository and pull request come from the read-only configuration, never from the model. Every body, for `reply` and `review` alike, goes on stdin as a quoted heredoc; a body passed as an argument is refused:
 
 ```bash
 /tmp/claude-review-tools/claude-review-gh reply 123456789 <<'END_OF_BODY'

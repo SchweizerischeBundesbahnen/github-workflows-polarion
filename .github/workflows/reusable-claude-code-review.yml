@@ -127,9 +127,8 @@ jobs:
           # workflow and its scripts from the pull request's own commit; that
           # this resolves as expected there is unmeasured. This repository's
           # caller uses `@main` since the change for #140, so its pull requests
-          # run the default branch's workflow and scripts, as a consumer's do;
-          # whether the action's validation guard accepts that form is
-          # unmeasured.)
+          # run the default branch's workflow and scripts, as a consumer's do,
+          # and the action's validation guard accepts that form.)
           # `job.workflow_repository` and
           # `job.workflow_sha` are the documented way for a reusable workflow to
           # reach its own source; both are unavailable on GitHub Enterprise
@@ -188,7 +187,6 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           src=.claude-review-tools/.github/scripts
@@ -197,8 +195,8 @@ jobs:
           cp "$src/claude-review-gh.sh" "$tools/claude-review-gh"
           cp "$src/prepare-loss-check.sh" "$tools/prepare-loss-check.sh"
           cp "$src/claude-result-reason.sh" "$tools/claude-result-reason.sh"
-          printf 'REPO=%s\nPR=%s\nHEAD_SHA=%s\nTHREADS_JSON=%s\n' \
-            "$REPO" "$PR_NUMBER" "$HEAD_SHA" /tmp/classified-threads.json \
+          printf 'REPO=%s\nPR=%s\nTHREADS_JSON=%s\n' \
+            "$REPO" "$PR_NUMBER" /tmp/classified-threads.json \
             > "$tools/claude-review-gh.conf"
           chmod 0555 "$tools/claude-review-gh" "$tools/prepare-loss-check.sh" \
             "$tools/claude-result-reason.sh"
@@ -572,8 +570,6 @@ jobs:
             - `/tmp/claude-review-tools/claude-review-gh resolve THREAD_ID`
             - `/tmp/claude-review-tools/claude-review-gh minimize NODE_ID` —
               minimize a thread's first comment as outdated
-            - `/tmp/claude-review-tools/claude-review-gh copilot-status` —
-              status and conclusion of the Copilot check run on the head commit
             - `/tmp/claude-review-tools/claude-review-gh review` — post the
               summary review (always a COMMENT review); the body on stdin
             It accepts only identifiers from `/tmp/classified-threads.json`
@@ -653,9 +649,6 @@ jobs:
             carried.
 
             4. MANDATORY — Triage bot reviewer comments (Copilot, Greptile, etc.).
-            First, if Copilot is enabled, wait for it:
-            `/tmp/claude-review-tools/claude-review-gh copilot-status`
-            If in_progress, poll every 30s (max 5 min).
             Use `bot_threads` from the classified JSON.
             For each UNRESOLVED thread (`is_resolved == false`), read the
             CURRENT file content and classify:
