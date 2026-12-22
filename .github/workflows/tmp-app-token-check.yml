@@ -1,0 +1,60 @@
+---
+# Temporary: removed again in the same pull request. It checks the limited app
+# token against the real API, which a branch cannot do through its own caller.
+name: Temporary app token check
+on:
+  push:
+    branches: [worktree-tidy-riding-duckling]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # An empty owner scopes the token to this repository only.
+        owner: ['', SchweizerischeBundesbahnen]
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.POLARION_GITHUB_APP_ID }}
+          private-key: ${{ secrets.POLARION_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ matrix.owner }}  # zizmor: ignore[github-app]
+          permission-issues: read
+          permission-organization-projects: write
+      - name: Add an issue that is already on the board
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ORG: ${{ github.repository_owner }}
+          PROJECT: ${{ vars.POLARION_GITHUB_PROJECT_NUMBER }}
+        run: |
+          # shellcheck disable=SC2016
+          project_id=$(gh api graphql -f login="$ORG" -F number="$PROJECT" \
+            -f query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' \
+            --jq .data.organization.projectV2.id)
+          issue_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/117" --jq .node_id)
+          # shellcheck disable=SC2016
+          gh api graphql -f project="$project_id" -f content="$issue_id" \
+            -f query='mutation($project: ID!, $content: ID!) { addProjectV2ItemById(input: {projectId: $project, contentId: $content}) { item { id } } }' \
+            --jq '.data.addProjectV2ItemById.item | has("id")'
+      # Only the public callers listed here are printed, never a repository the
+      # installation returns.
+      - name: Report which public callers the installation covers
+        if: matrix.owner != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api --paginate '/installation/repositories?per_page=100' --jq '.repositories[].name' > "$RUNNER_TEMP/covered"
+          p=ch.sbb.polarion.extension
+          for r in bulk-processing-service "$p.aad-synchronizer" "$p.api-extender" "$p.cucumber" "$p.diff-tool" \
+            "$p.docx-exporter" "$p.excel-importer" "$p.fake-services" "$p.generic" "$p.interceptor-manager" \
+            "$p.interceptor-manager.hook-samples" "$p.interceptor-manager.hooks" "$p.json-editor" "$p.mailworkflow" \
+            "$p.open-source-polarion-java-repo-template" "$p.pdf-exporter" "$p.pdf-exporter.st" \
+            "$p.requirements-inspector" "$p.test-data" "$p.xml-repair" github-workflows-polarion \
+            open-source-polarion-docker-repo-template open-source-polarion-java-repo-template \
+            open-source-polarion-python-repo-template open-source-polarion-system-test-repo-template pandoc-service \
+            polarion-requirements-inspector-service python-requirements-inspector python-sbb-polarion \
+            react-sbb-polarion strictdoc-service weasyprint-service; do
+            if grep -Fxq "$r" "$RUNNER_TEMP/covered"; then echo "covered $r"; else echo "missing $r"; fi
+          done
