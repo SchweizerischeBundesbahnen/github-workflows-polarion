@@ -22,14 +22,12 @@ LOG="$WORK/log"
 THREADS="$WORK/classified-threads.json"
 BODY="$WORK/body"
 EMPTY="$WORK/empty"
-SHA=0123456789abcdef0123456789abcdef01234567
 REPO_PATH=repos/octo-org/octo-repo
 
 # shellcheck disable=SC2016
 RESOLVE_QUERY='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }'
 # shellcheck disable=SC2016
 MINIMIZE_QUERY='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }'
-COPILOT_JQ='.check_runs[] | select(.name == "Copilot code review") | {status, conclusion}'
 
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/gh" <<'STUB'
@@ -60,7 +58,7 @@ setup_case() {
   rm -rf "$TOOLS" "$LOG"
   mkdir -p "$TOOLS" "$LOG"
   cp "$SCRIPT" "$TOOLS/claude-review-gh"
-  write_conf "REPO=octo-org/octo-repo" "PR=42" "HEAD_SHA=$SHA" "THREADS_JSON=$THREADS"
+  write_conf "REPO=octo-org/octo-repo" "PR=42" "THREADS_JSON=$THREADS"
   cat >"$THREADS" <<'JSON'
 {
   "claude_threads": [
@@ -186,11 +184,6 @@ case_minimize_argv() {
   return 0
 }
 
-case_copilot_status_argv() {
-  run_wrapper /dev/null copilot-status
-  expect_called_with api --paginate "$REPO_PATH/commits/$SHA/check-runs?per_page=100" --jq "$COPILOT_JQ"
-}
-
 case_review_argv_and_stdin() {
   body_file '## Claude Code Review Summary' '' 'No issues found.'
   run_wrapper "$BODY" review
@@ -287,8 +280,6 @@ case_refuses_extra_arguments() {
   expect_refused 'resolve PRRT_bot1 extra' || return 1
   run_wrapper /dev/null minimize PRRC_bot1 extra
   expect_refused 'minimize PRRC_bot1 extra' || return 1
-  run_wrapper /dev/null copilot-status extra
-  expect_refused 'copilot-status extra' || return 1
   run_wrapper "$BODY" review --approve
   expect_refused 'review --approve' || return 1
   run_wrapper /dev/null reply
@@ -303,6 +294,13 @@ case_refuses_unknown_verb() {
     expect_refused "verb $verb" || return 1
   done
   return 0
+}
+
+# copilot-status is gone: the round's token cannot read check runs, and no
+# granted tool can wait between polls.
+case_refuses_copilot_status() {
+  run_wrapper /dev/null copilot-status
+  expect_refused 'copilot-status'
 }
 
 case_refuses_no_verb() {
@@ -321,9 +319,7 @@ case_refuses_empty_body() {
 }
 
 case_refuses_conf_missing_repo() {
-  write_conf "PR=42" "HEAD_SHA=$SHA" "THREADS_JSON=$THREADS"
-  run_wrapper /dev/null copilot-status
-  expect_refused 'copilot-status without REPO' || return 1
+  write_conf "PR=42" "THREADS_JSON=$THREADS"
   body_file 'text'
   run_wrapper "$BODY" reply 2002
   expect_refused 'reply without REPO'
@@ -331,9 +327,10 @@ case_refuses_conf_missing_repo() {
 
 case_conf_parsed_not_sourced() {
   write_conf "# comment line" "FOO=bar" "X=\$(touch $WORK/pwned1)" "touch $WORK/pwned2" \
-    "REPO=octo-org/octo-repo" "PR=42" "HEAD_SHA=$SHA" "THREADS_JSON=$THREADS"
-  run_wrapper /dev/null copilot-status
-  expect_called_with api --paginate "$REPO_PATH/commits/$SHA/check-runs?per_page=100" --jq "$COPILOT_JQ" || return 1
+    "REPO=octo-org/octo-repo" "PR=42" "THREADS_JSON=$THREADS"
+  body_file 'text'
+  run_wrapper "$BODY" reply 2002
+  expect_called_with api --method POST "$REPO_PATH/pulls/42/comments/2002/replies" -f "body=text" || return 1
   if [ -e "$WORK/pwned1" ] || [ -e "$WORK/pwned2" ]; then
     detail="the conf was executed"
     return 1
@@ -345,14 +342,14 @@ case_environment_does_not_override_conf() {
   printf '%s\n' '{"claude_threads": [{"thread_id": "PRRT_evil", "comment_id": 9999, "node_id": "PRRC_evil"}]}' \
     >"$WORK/evil.json"
   body_file 'text'
-  REPO=evil/repo PR=7 HEAD_SHA=ffffffffffffffffffffffffffffffffffffffff THREADS_JSON="$WORK/evil.json"
-  export REPO PR HEAD_SHA THREADS_JSON
+  REPO=evil/repo PR=7 THREADS_JSON="$WORK/evil.json"
+  export REPO PR THREADS_JSON
   run_wrapper "$BODY" reply 9999
-  expect_refused 'reply 9999 from THREADS_JSON in the environment' || { unset REPO PR HEAD_SHA THREADS_JSON; return 1; }
+  expect_refused 'reply 9999 from THREADS_JSON in the environment' || { unset REPO PR THREADS_JSON; return 1; }
   run_wrapper "$BODY" reply 2002
   expect_called_with api --method POST "$REPO_PATH/pulls/42/comments/2002/replies" -f "body=text" ||
-    { unset REPO PR HEAD_SHA THREADS_JSON; return 1; }
-  unset REPO PR HEAD_SHA THREADS_JSON
+    { unset REPO PR THREADS_JSON; return 1; }
+  unset REPO PR THREADS_JSON
   return 0
 }
 
@@ -390,7 +387,6 @@ if begin_case reply_argv; then case_reply_argv; end_case $?; fi
 if begin_case reply_allowed_on_claude_and_human_threads; then case_reply_allowed_on_claude_and_human_threads; end_case $?; fi
 if begin_case resolve_argv; then case_resolve_argv; end_case $?; fi
 if begin_case minimize_argv; then case_minimize_argv; end_case $?; fi
-if begin_case copilot_status_argv; then case_copilot_status_argv; end_case $?; fi
 if begin_case review_argv_and_stdin; then case_review_argv_and_stdin; end_case $?; fi
 if begin_case body_starting_with_at_unchanged; then case_body_starting_with_at_unchanged; end_case $?; fi
 if begin_case body_with_backticks_and_dollar_unchanged; then case_body_with_backticks_and_dollar_unchanged; end_case $?; fi
@@ -404,6 +400,7 @@ if begin_case minimize_refuses_human_node_id; then case_minimize_refuses_human_n
 if begin_case minimize_refuses_null_node_id; then case_minimize_refuses_null_node_id; end_case $?; fi
 if begin_case refuses_extra_arguments; then case_refuses_extra_arguments; end_case $?; fi
 if begin_case refuses_unknown_verb; then case_refuses_unknown_verb; end_case $?; fi
+if begin_case refuses_copilot_status; then case_refuses_copilot_status; end_case $?; fi
 if begin_case refuses_no_verb; then case_refuses_no_verb; end_case $?; fi
 if begin_case refuses_empty_body; then case_refuses_empty_body; end_case $?; fi
 if begin_case refuses_conf_missing_repo; then case_refuses_conf_missing_repo; end_case $?; fi
