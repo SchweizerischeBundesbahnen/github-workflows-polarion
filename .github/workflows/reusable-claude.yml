@@ -37,7 +37,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
-          persist-credentials: true  # Required: claude-code-action needs git credentials
+          persist-credentials: false
+      # A private repository needs a credential for the fetch in the action's branch
+      # setup, which runs before the action installs its own token. The action then
+      # overwrites this URL, before the session starts. Not persist-credentials: true:
+      # the action neither removes nor redacts the base64 copy that leaves (#155).
+      - name: Let the branch setup fetch with the job token
+        shell: bash
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: git remote set-url origin "https://x-access-token:$JOB_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY"
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298

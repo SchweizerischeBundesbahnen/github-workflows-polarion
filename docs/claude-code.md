@@ -53,6 +53,13 @@ The caller must grant the following at the job level:
 
 The reusable workflow itself declares the same permissions at the job level. Top-level permissions are `{}`.
 
+### Credentials of the run
+
+- **Removed before the session**: the job token in the URL of `origin`. A step puts it there for the action's branch setup, and the action overwrites that URL. `actions/checkout` does not persist it, because the action neither removes nor redacts that base64 copy.
+- **Still readable by the session**: the app token, in the URL of `origin`; and in the environment of the action's step, the app token, the job token and `CLAUDE_CODE_OAUTH_TOKEN`.
+
+Of what a session writes, only the progress comment is redacted, by common token formats. A commit is checked by GitHub's push protection, where the repository has it enabled. The step summary and what a shell command sends are not checked. A re-encoded or split token can pass every check.
+
 ## Usage
 
 ```yaml

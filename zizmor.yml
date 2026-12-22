@@ -14,4 +14,3 @@ rules:
     ignore:
       - reusable-claude-code-review.yml
       - reusable-actionlint.yml
-      - reusable-claude.yml
