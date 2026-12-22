@@ -27,8 +27,7 @@ trap 'rm -rf "$WORK"' EXIT
 checkouts=$(grep -Ec '^[ -]*uses: *actions/checkout@' "$WORKFLOW")
 off=$(grep -Ec '^ *persist-credentials: *false *(#.*)?$' "$WORKFLOW")
 on=$(grep -Ec '^ *persist-credentials: *true' "$WORKFLOW")
-[ "$checkouts" -ge 1 ] && [ "$off" -eq "$checkouts" ] && [ "$on" -eq 0 ]
-unpersisted=$?
+if [ "$checkouts" -ge 1 ] && [ "$off" -eq "$checkouts" ] && [ "$on" -eq 0 ]; then unpersisted=0; else unpersisted=1; fi
 report "no checkout persists its credential" "$unpersisted" "checkouts: $checkouts, false: $off, true: $on"
 
 # The lines of STEP, looked for only above the action's step, and its one-line run: command.
@@ -41,15 +40,13 @@ mapped=$(grep -Ec '^ *JOB_TOKEN: *\$\{\{ *github\.token *\}\} *(#.*)?$' <<<"$lin
 JOB_TOKEN="$FAKE" GITHUB_SERVER_URL=https://github.example GITHUB_REPOSITORY=o/r \
   bash --noprofile --norc -eo pipefail -c "$command"
 url=$(git remote get-url origin)
-[ "$mapped" -eq 1 ] && [ "$url" = "https://x-access-token:$FAKE@github.example/o/r" ]
-written=$?
+if [ "$mapped" -eq 1 ] && [ "$url" = "https://x-access-token:$FAKE@github.example/o/r" ]; then written=0; else written=1; fi
 report "the step puts the job token into the URL of origin" "$written" "step: $STEP; command: ${command:-none found before the action}; github.token mappings: $mapped; origin: $url"
 
 # The command the pinned action runs before the session. grep exits 1 for no match, 2 for an error.
 git remote set-url origin https://x-access-token:APP@github.example/o/r.git
 grep -rlF -- "$FAKE" "$WORK"
-[ $? -eq 1 ] && [ "$written" -eq 0 ]
-overwritten=$?
+if [ $? -eq 1 ] && [ "$written" -eq 0 ]; then overwritten=0; else overwritten=1; fi
 report "the action's own URL leaves no copy of the job token" "$overwritten" "a file listed above holds it, or the case before failed"
 
 exit "$FAILED"
