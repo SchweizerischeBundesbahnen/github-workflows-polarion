@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read  # Required for claude-code-action github_ci MCP server
-      contents: read  # Limits this job's token only, not the app token the action uses
+      contents: read  # Sufficient for reviews; limits this job's token, not the app token the action uses
       pull-requests: write
       issues: write  # Required for gh pr comment (PRs are issues)
       id-token: write  # Required for claude-code-action OIDC auth
@@ -881,7 +881,7 @@ jobs:
               `/tmp/claude-review-tools/claude-review-gh`. No other command
               that writes is granted, and an attempt is logged as a denial.
             - This is a review only. Editing files, committing, pushing, and
-              running builds or tests are not allowed here, whatever the
+              running build tools or tests are not allowed here, whatever the
               instructions above say about them: do not attempt them.
             - Do NOT provide praise.
           settings: |
