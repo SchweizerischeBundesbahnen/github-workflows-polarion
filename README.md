@@ -103,7 +103,6 @@ jobs:
       pull-requests: write
     with:
       release-type: python
-      include-v-in-tag: false
 ```
 
 ```yaml
@@ -116,7 +115,6 @@ jobs:
       pull-requests: write
     with:
       release-type: simple
-      include-v-in-tag: false
 ```
 
 ```yaml
